@@ -13,7 +13,7 @@ export const PLUGIN_NAME = 'dsh-system-monitor-plugin'
  * 插件版本号(面板页脚展示)。
  * 必须与 package.json 的 version 同步,迭代版本号时一并更新(见 version.index.md)。
  */
-export const PLUGIN_VERSION = '0.3.5'
+export const PLUGIN_VERSION = '0.4.0'
 
 /** 资源采集轮询间隔默认值(毫秒) */
 export const DEFAULT_POLL_INTERVAL = 1000
@@ -67,6 +67,9 @@ export const QUERY_TIMEOUT_MS = 10000
  * 单次汇报的句柄条数上限:超出部分不进拒绝列表(那会让拒绝计数与真实丢弃条数不符),
  * 而是在回执文案里给出真实条数;上限本身避免一次调用把任意多 pid 灌进采集集合而使快照体量线性膨胀
  */
+/** 进程标识上限(与 Linux pid_max 的 32 位口径一致;超出它的值不可能对应真实进程) */
+export const PID_MAX = 0x7fffffff
+
 export const MAX_REPORTED_HANDLES = 256
 
 /** 汇报句柄的可读名称长度上限(字符),超出按拒绝处理 */

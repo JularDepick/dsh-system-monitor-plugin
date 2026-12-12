@@ -2,7 +2,7 @@
 
 # dsh-system-monitor-plugin
 
-[![Version](https://img.shields.io/badge/Version-0.3.5-green)](https://github.com/JularDepick/dsh-system-monitor-plugin/tree/v0.3.5)
+[![Version](https://img.shields.io/badge/Version-0.4.0-green)](https://github.com/JularDepick/dsh-system-monitor-plugin/releases)
 [![Copyright](https://img.shields.io/badge/Copyright-JularDepick-0066AA)](./COPYRIGHT)
 [![License](https://img.shields.io/badge/License-Apache--2.0-blue)](./LICENSE)
 
@@ -12,7 +12,7 @@
 
 面向 dsh 的插件: 监控 dsh 进程及其派生子进程的资源占用,并以面板图表向用户报告结果
 
-支持 dsh 0.2.1-rc.1 至 0.2.2-rc.3
+支持 dsh 0.2.2 线与 0.3.0 线(不低于 0.2.2,不高于 0.3.0;两条线之间的 0.2.3 系列不受支持,具体区间与已核对版本见安装段)
 
 ---
 
@@ -25,19 +25,19 @@
 - 独立配色: 面板使用自带的蓝白色调(含浅色与深色两套);占比条与表格配色块按语义分配,主进程与宿主,子代理合计,其他应用与空闲各有固定语义色
 - 泳道预备颜色池: 普通进程与会话按顺序取池内颜色,颜色池可在插件配置与面板设置子页中增删改(默认 16 色,限定 10 至 64 色);成员数超过池容量时按取色方案处理,循环复用(默认)或自动取相邻两色的中间色追加到颜色池尾部(取间色新增的色与下一次的候选起点写入浏览器端本地偏好(与其它面板偏好同一存储),刷新后沿用同一份池与候选起点)
 - 句柄汇报: 提供汇报工具,Agent 可主动上报 subagent 等插件无法自主识别的进程句柄
-- 运行状态与诊断: 面板给出 正常 / 降级模式 / 数据源不可用 三种状态(降级有四类成因:查询源回退到次选命令;有进程可枚举但无权读取,其 CPU 会被算进空闲,内存被并入其他应用;本轮采样为空或采样结果里没有 dsh 根进程;已有旧快照但本轮查询失败,此时一并附上失败原因),系统信息行列出采样时间,平台,轮询间隔,逻辑处理器,总内存,容器配额(存在时),dsh 进程标识与其他应用进程数,存在不可读进程时另给出一行;CPU 或内存占用达到 90% 的数值高亮显示(阈值恒按整机口径判定,切换单核展示不改变告警时机)
+- 运行状态与诊断: 面板给出 正常 / 降级模式 / 数据源不可用 三种状态(降级有三类成因: 查询源回退到次选命令;有进程可枚举但无权读取,其 CPU 会被算进空闲,内存被并入其他应用;本轮采样为空或采样结果里没有 dsh 根进程);本轮查询失败或请求失败时改示 数据源不可用,已有旧快照则保留旧数据并附上失败原因,系统信息行列出采样时间,平台,轮询间隔,逻辑处理器,总内存,容器配额(存在时),dsh 进程标识与其他应用进程数,存在不可读进程时另给出一行;CPU 或内存占用达到 90% 的数值高亮显示(阈值恒按整机口径判定,切换单核展示不改变告警时机)
 - 面板展示: 监控数据只在插件 UI 面板展示,不暴露给 dsh 使用
 
 
 ## 安装
 
-本版本同时适配 dsh 0.2.1-rc.1 至 0.2.2-rc.3(区间 `>=0.2.1-rc.1 <0.2.2-rc.0 || >=0.2.2-rc.0 <0.2.3-rc.1`):dsh 自 0.2.1-rc.1 起在 manifest 声明了 `engines.dsh` 时由该范围单独决定(此时 peer 不参与判定),0.2.0-rc.2 只校验 dsh 前缀 `peerDependencies`;本插件两处声明同一组受支持版本,0.2.0-rc.2 及更新但落在该区间外的 dsh 版本,在安装与启动时都会被拒绝;早于 0.2.0-rc.2 的 dsh 没有兼容性拦截,不在支持范围
+本版本同时适配 dsh 0.2.2-rc.1 至 0.3.0-rc.1(区间 `>=0.2.2-rc.1 <0.2.3-rc.0 || >=0.3.0-rc.1 <0.3.1-rc.0`): dsh 自 0.2.1-rc.1 起在 manifest 声明了 `engines.dsh` 时由该范围单独决定(此时 peer 不参与判定),0.2.0-rc.2 只校验 dsh 前缀 `peerDependencies`;本插件两处声明同一组受支持版本,落在该区间外的 dsh 版本在安装与启动时都会被拒绝;早于 0.2.0-rc.2 的 dsh 没有兼容性拦截,不在支持范围;已逐个核对的是 0.2.2-rc.1 至 0.2.2-rc.5 与 0.3.0-rc.1,两段区间的后续修订版与正式版按同一份接口纳入(0.3.0-rc.1 一侧为发布包接口与源码核对,尚未实机验证);各段上限取下一个 minor 的 rc.0,该系列的 alpha 版同样落在区间内,本插件不对其作兼容性保证;低于 0.2.2 的 dsh 版本(含 0.2.1 系列)已移出支持范围,不再随本插件更新
 
-本插件适用于 dsh 的 `web` 与 `desktop` 两个 profile,两者用同一份插件包安装;差异只在界面宿主环境(Web UI 会话区域标签页 / 桌面端同一槽位),采集机制与面板行为一致;仓库内的实测记录覆盖 `web` profile,`desktop` 复用同一份插件包但未逐项实测
+本插件适用于 dsh 的 `web` 与 `desktop` 两个 profile,两者用同一份插件包安装;差异只在界面宿主环境(Web UI 会话区域标签页 / 桌面端同一槽位),采集机制与面板行为一致;`web` profile 已实机验证,`desktop` 复用同一份插件包但未逐项实测
 
-运行要求: Node.js 20 及以上(见 `package.json` 的 `engines.node`)
+运行要求: Node.js 20 及以上(见 `package.json` 的 `engines.node`);从源码构建或从源码安装时,构建链要求 Node.js 22.18 及以上或 24.11 及以上(构建工具 tsdown 的 engines 要求),仅安装并使用发布包时 20 即可
 
-支持的操作系统: Windows,Linux(含 WSL)与 macOS,其余类 Unix 平台(各 BSD,Solaris,AIX)复用 macOS 的 ps 采集链;Windows 与 Linux(含 WSL)有真机实测覆盖,macOS 与其余平台按同一套解析规则实现,尚未逐平台实测
+支持的操作系统: Windows,Linux(含 WSL)与 macOS,其余类 Unix 平台(各 BSD,Solaris,AIX)复用 macOS 的 ps 采集链;Windows 与 Linux(含 WSL)已实机验证;macOS 与其余平台复用同一套解析规则,未做逐平台验证保证
 
 从旧版本升级时直接安装新版本即可: 插件配置项与面板本地偏好沿用,不需要重新配置,已汇报的句柄由 Agent 在需要时重新上报
 
@@ -50,7 +50,7 @@ dsh plugin --profile <name> add dsh-system-monitor-plugin
 使用 tarball 分发时:
 
 ```sh
-dsh plugin --profile <name> add ./dsh-system-monitor-plugin-0.3.5.tgz
+dsh plugin --profile <name> add ./dsh-system-monitor-plugin-0.4.0.tgz
 ```
 
 
@@ -70,28 +70,6 @@ dsh plugin --profile <name> add ./dsh-system-monitor-plugin-0.3.5.tgz
 
 插件配置项(在 dsh 设置页按插件 schema 生成): 轮询间隔 `pollInterval`(250 至 60000 毫秒,默认 1000),泳道内名称 `laneNames`,视图列数 `columns`,CPU 口径 `cpuScope`,行留存轮数 `retainRounds`(5 至 60,默认 10),泳道预备颜色池 `laneColorPool`(10 至 64 色),取色方案 `laneColorStrategy`;面板本地偏好里的同名项优先于插件配置
 
-
-## 目录结构
-
-```
-dsh-system-monitor-plugin/
-├── .gitignore          # git 忽略规则
-├── AGENTS.md           # 开发协作守则与项目信息
-├── COPYRIGHT           # 版权声明
-├── LICENSE             # 许可证
-├── README.md           # 中文主 README
-├── README_en-US.md     # 英文 README
-├── cordis.patch.yml    # 配置层 patch
-├── package.json        # 包清单与构建脚本
-├── pnpm-lock.yaml      # 依赖版本锁定
-├── pnpm-workspace.yaml # pnpm workspace 声明
-├── tsconfig.json       # 类型检查配置
-├── tsdown.config.ts    # 构建配置
-├── version.index.md    # 版本号索引
-├── docs/               # 项目文档(官方插件开发文档, dsh web tab 开发经验, 技术规范, Tag 与 Release 规范)
-├── scripts/            # 辅助脚本(语法验证, 客户端产物校验, 打包后置清理与归位, 官方文档收录校验)
-└── src/                # 项目源码(插件入口, 配置, 常量, 客户端, 监控, 翻译)
-```
 
 
 ## 版权信息

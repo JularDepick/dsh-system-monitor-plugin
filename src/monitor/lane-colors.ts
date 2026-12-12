@@ -113,7 +113,8 @@ export function planLaneColors(
   const next = normalizeLaneColorPool(pool, DEFAULT_LANE_COLOR_POOL, 2)
   let start = Number.isFinite(cursor) && cursor >= 0 ? Math.floor(cursor) : 0
   if (next.length === 0) return { colors: new Array(Math.max(0, count)).fill('#94a3b8'), pool: [], cursor: 0 }
-  const wanted = Math.max(0, Math.floor(count))
+  // count 收敛到安全整数: Infinity 会让下面的循环永不结束,超大值也会无界拉长数组
+  const wanted = Number.isSafeInteger(count) && count > 0 ? count : Number.isFinite(count) ? Math.min(Math.max(0, Math.floor(count)), MAX_LANE_COLOR_POOL_SIZE * 64) : 0
   for (let index = 0; index < wanted; index += 1) {
     if (index < next.length) {
       colors.push(next[index])

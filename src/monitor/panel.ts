@@ -57,7 +57,25 @@ export class MonitorPanel {
       const registered: unknown = webServer.register({
         kind: 'exact',
         path: MONITOR_DATA_PATH,
-        handler: (_req: IncomingMessage, res: ServerResponse) => {
+        /*
+         * 显式声明匿名:宿主 0.3.0-rc.1 起路由鉴权默认 required,
+         * 不声明时端点需要登录会话,没有鉴权承载的宿主载体(桌面端)会直接返回 503,
+         * 面板整体取不到数据;0.2.2 及更早的宿主忽略该字段,行为与旧版一致。
+         * 该端点只读本机资源占用,与插件既有口径(仅面板展示)一致。
+         */
+        auth: 'anonymous',
+        handler: (req: IncomingMessage, res: ServerResponse) => {
+          // 只读端点: 其他方法直接 405,避免把快照回给任意方法
+          const method = req.method ?? 'GET'
+          if (method !== 'GET' && method !== 'HEAD') {
+            try {
+              res.writeHead(405, { allow: 'GET, HEAD' })
+              res.end()
+            } catch {
+              // 连接已断开: 忽略
+            }
+            return
+          }
           // 客户端提前断开时写响应会抛错,不得变成未处理的 Promise 拒绝
           void this.respond(res).catch(() => {})
         },

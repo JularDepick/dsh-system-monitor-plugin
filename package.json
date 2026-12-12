@@ -1,6 +1,6 @@
 {
   "name": "dsh-system-monitor-plugin",
-  "version": "0.3.5",
+  "version": "0.4.0",
   "description": "面向 dsh 的插件: 监控 dsh 进程及其派生子进程的资源占用, 并以面板图表报告整机与各会话的 CPU 与内存占用",
   "license": "Apache-2.0",
   "repository": {
@@ -23,7 +23,7 @@
   ],
   "engines": {
     "node": ">=20",
-    "dsh": ">=0.2.1-rc.1 <0.2.2-rc.0 || >=0.2.2-rc.0 <0.2.3-rc.1"
+    "dsh": ">=0.2.2-rc.1 <0.2.3-rc.0 || >=0.3.0-rc.1 <0.3.1-rc.0"
   },
   "type": "module",
   "main": "./dist/index.mjs",
@@ -58,19 +58,19 @@
     "postpack": "node scripts/clean-release.cjs && node scripts/pack-to-release.cjs"
   },
   "dependencies": {
-    "@deepseek-ai/schemastery": "~3.19.0"
+    "@deepseek-ai/schemastery": "~3.19.0 || ~3.20.0"
   },
   "peerDependencies": {
-    "@deepseek-ai/cordis": "~4.0.5 || ~4.1.0",
-    "@deepseek-ai/dsh-tools": ">=0.2.1-rc.1 <0.2.2-rc.0 || >=0.2.2-rc.0 <0.2.3-rc.1"
+    "@deepseek-ai/cordis": "~4.1.0 || ~4.2.0",
+    "@deepseek-ai/dsh-tools": ">=0.2.2-rc.1 <0.2.3-rc.0 || >=0.3.0-rc.1 <0.3.1-rc.0"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "~4.1.0",
-    "@deepseek-ai/dsh-client-ui-conversation": "0.2.2-rc.3",
-    "@deepseek-ai/dsh-client-ui-primitives": "0.2.2-rc.3",
-    "@deepseek-ai/dsh-client-ui-renderer": "0.2.2-rc.3",
-    "@deepseek-ai/dsh-client-ui-slots": "0.2.2-rc.3",
-    "@deepseek-ai/dsh-tools": "0.2.2-rc.3",
+    "@deepseek-ai/cordis": "~4.2.0",
+    "@deepseek-ai/dsh-client-ui-conversation": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-client-ui-primitives": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-client-ui-renderer": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-client-ui-slots": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-tools": "0.3.0-rc.1",
     "@types/node": "^20.19.0",
     "@types/react": "^18.3.1",
     "react": "^18.2.0",
@@ -85,6 +85,9 @@
       "inject": [
         "@deepseek-ai/dsh-client-ui-renderer",
         "@deepseek-ai/dsh-client-ui-conversation"
+      ],
+      "external": [
+        "@deepseek-ai/dsh-client-ui-primitives"
       ],
       "platform": "web"
     }

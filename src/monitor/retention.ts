@@ -74,7 +74,13 @@ export class RowRetention<T> {
      * 而对用户最想隐藏的正是这类长期运行的进程
      */
     for (const key of [...this.removed]) {
-      if (!present.has(key)) this.removed.delete(key)
+      if (present.has(key)) continue
+      /*
+       * 退出后的那一轮同时丢掉留存条目:只清标记的话,条目还在 entries 里,
+       * 它会以「本轮未采样」的零值行再出现最多 retainRounds 轮,与手动移除的语义相反
+       */
+      this.removed.delete(key)
+      this.entries.delete(key)
     }
     for (const [key, item] of representative) this.entries.set(key, { row: item.row, misses: 0 })
     for (const [key, entry] of [...this.entries]) {

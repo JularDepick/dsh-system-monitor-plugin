@@ -5,12 +5,12 @@
  * 组件经 conversation.view 注册声明的 locale 座位取框架注入的 t,
  * 文案因此跟随 dsh 界面语言(而非浏览器语言),语言切换由宿主重建座位;
  * 键集与 src/translation/*.ini 的 [translation] 节保持一致
- * (同步维护,冒烟测试断言双向一致);未命中回退宿主语言链(最终英文)。
+ * (同步维护,由 scripts/syntax-check.mjs 断言双向一致);未命中回退宿主语言链(最终英文)。
  * 作者:JularDepick
  */
 
-// 类型面:LocaleNamespaceMap 声明合并(把面板字典键域登记进槽系统的 locale 座位)
-import type {} from '@deepseek-ai/dsh-client-ui-slots'
+// 类型面:LocaleNamespaceMap 声明合并(把面板字典键域登记进槽系统的 locale 座位;0.3 起客户端面在 /client 子路径)
+import type {} from '@deepseek-ai/dsh-client-ui-slots/client'
 
 /** 中文文案(与 zh-CN.ini 同步) */
 export const zhDictionary = {
@@ -131,11 +131,11 @@ export const enDictionary = {
   'chart.noMembers': 'No members',
   'row.unsampled': 'Not sampled this round',
   'row.remove': 'Remove {name}',
-  'row.removeHint': 'Remove this row from the list (it returns once it leaves the snapshot and is sampled again)',
+  'row.removeHint': 'Remove this row from the list (it is re-added once the process exits and appears again)',
   'config.open': 'Settings',
   'config.title': 'Settings',
   'config.laneNames': 'Names inside lanes',
-  'config.columns': 'Panel columns',
+  'config.columns': 'Columns per view',
   'config.columnsOne': 'Single column',
   'config.columnsTwo': 'Two columns',
   'config.cpuScope': 'CPU scope',
@@ -208,7 +208,7 @@ export const enDictionary = {
   'summary.status': 'Status',
   'summary.error': 'Collection failure',
   'summary.quota': 'Container quota',
-  'summary.cores': '{count} cores',
+  'summary.cores': '{count} core(s)',
   'empty.noProcesses': 'No monitored processes',
   'empty.noCurrentProcesses': 'No monitored processes in the current session',
   'empty.noAttribution': 'No session attribution resolved this round; this card cannot group processes',
@@ -229,7 +229,7 @@ export const panelDictionaries: Record<string, Record<string, string>> = {
   en: enDictionary,
 }
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     /**
      * 面板文案命名空间。

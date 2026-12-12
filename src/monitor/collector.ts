@@ -167,7 +167,7 @@ class GetProcessQuery implements ProcessQuery {
       // 下一轮读到真实累计值就把整段生命周期算进一个窗口,面板出现一次极大峰值
       // CreationDate 取 StartTime(无权访问的进程会抛错, 故逐项 try): 降级链也必须给出启动时刻,
       // 否则降级/恢复切换那一轮差分基准键从 pid@启动时刻 退化成 pid, 全机 CPU 读数归零
-      "Get-Process | Select-Object @{n='ProcessId';e={$_.Id}}, @{n='ParentProcessId';e={$null}}, Name, @{n='cpu';e={$_.CPU}}, @{n='CreationDate';e={try { $_.StartTime } catch { $null }}}, @{n='WorkingSetSize';e={if ($null -eq $_.WorkingSet64) { 0 } else { $_.WorkingSet64 }}} | ConvertTo-Json -Compress",
+      "Get-Process | Select-Object @{n='ProcessId';e={$_.Id}}, @{n='ParentProcessId';e={$null}}, Name, @{n='cpu';e={try { $_.CPU } catch { $null }}}, @{n='CreationDate';e={try { $_.StartTime } catch { $null }}}, @{n='WorkingSetSize';e={if ($null -eq $_.WorkingSet64) { 0 } else { $_.WorkingSet64 }}} | ConvertTo-Json -Compress",
     ].join('\n')
     const { text, pid } = await runPowershell(script)
     return dropSampler(parseRecords(text), pid)
@@ -578,7 +578,10 @@ export class ProcessCollector {
    * 按它作分母会把整机百分比整体摊薄,故只在严格小于可见核数时采信。
    */
   private readonly cpuQuotaCores =
-    this.limits.cpuQuotaCores !== null && this.limits.cpuQuotaCores < this.cpuCount
+    // 正数才采信: 0 或负数会变成无穷大或负数的分母
+    this.limits.cpuQuotaCores !== null &&
+    this.limits.cpuQuotaCores > 0 &&
+    this.limits.cpuQuotaCores < this.cpuCount
       ? this.limits.cpuQuotaCores
       : null
   private readonly cpuDenominator = this.cpuQuotaCores ?? Math.max(1, this.cpuCount)
@@ -614,8 +617,6 @@ export class ProcessCollector {
    * 不能直接进差分键, 否则 CPU 恒为 0。
    */
   private readonly instanceTokens = new Map<number, { token: string; baseMs: number }>()
-  /** 最近一次采样时刻(epoch 毫秒) */
-  private lastSampledAt = 0
   /**
    * 最近一次采样的单调时钟刻度(纳秒)。
    * CPU 差分窗口长度取单调时钟:墙钟被回拨时窗口会变成负数(本轮读数归零且基准照样被覆盖,
@@ -859,12 +860,18 @@ export class ProcessCollector {
     } catch {
       /*
        * 归属解析失败只影响会话维度(样本落进 未归因),不得中断本轮:
-       * 此时差分基准已推进而窗口刻度尚未提交,在此抛出会让下一轮窗口翻倍,
-       * 把全部 CPU 读数摊薄一半且无任何提示。
+       * 差分基准与窗口刻度都已在本次采样里提交,此处抛出不会让下一轮窗口翻倍,
+       * 只会让本轮归属落空。
        */
     }
-    const memoryPercentOf = (bytes: number): number =>
-      this.memoryDenominator > 0 ? (bytes / this.memoryDenominator) * 100 : 0
+    /*
+     * 单项占比截断到 100: 进程工作集含共享内存,配额偏小时逐个相加会超过配额,
+     * 不截断会读出 136%、甚至 1 亿这样无法解读的数值。
+     */
+    const memoryPercentOf = (bytes: number): number => {
+      if (this.memoryDenominator <= 0) return 0
+      return Math.min(100, (bytes / this.memoryDenominator) * 100)
+    }
     const processes: ResourceSample[] = order.map((pid) => {
       const record = byPid.get(pid)!
       const reportedHandle = this.reported.get(pid)
@@ -916,7 +923,6 @@ export class ProcessCollector {
     }
     const othersMemoryPercent = memoryPercentOf(othersMemoryBytes)
     const idleMemoryPercent = memoryPercentOf(idleMemoryBytes)
-    this.lastSampledAt = now
 
     // 读到但无权读取的进程既不计入 dsh 集合,也不会计入「其他应用」,会使「空闲」偏高,
     // 故与查询链降级一并标注,由面板显示为采集降级

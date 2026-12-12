@@ -2,7 +2,7 @@
 
 # dsh-system-monitor-plugin
 
-[![Version](https://img.shields.io/badge/Version-0.3.5-green)](https://github.com/JularDepick/dsh-system-monitor-plugin/tree/v0.3.5)
+[![Version](https://img.shields.io/badge/Version-0.4.0-green)](https://github.com/JularDepick/dsh-system-monitor-plugin/releases)
 [![Copyright](https://img.shields.io/badge/Copyright-JularDepick-0066AA)](./COPYRIGHT)
 [![License](https://img.shields.io/badge/License-Apache--2.0-blue)](./LICENSE)
 
@@ -12,7 +12,7 @@ English | [简体中文](./README.md)
 
 A plugin for dsh: monitor the resource utilization of dsh processes and their spawned children, and report the results in panel charts
 
-Supports dsh 0.2.1-rc.1 through 0.2.2-rc.3
+Supports the dsh 0.2.2 line and the 0.3.0 line (nothing below 0.2.2 and nothing above 0.3.0; the 0.2.3 line in between is not supported; see the installation section for the exact range and the versions checked one by one)
 
 ---
 
@@ -25,19 +25,19 @@ Supports dsh 0.2.1-rc.1 through 0.2.2-rc.3
 - Standalone palette: the panel uses its own blue-and-white palette (light and dark variants); share bars and table swatches are colored by role, with a fixed semantic color for the main process and host, the subagent total, other applications and idle
 - Lane color pool: ordinary processes and sessions take pool colors in order, and the pool can be added to, edited or trimmed in the plugin config and in the panel settings sub-page (16 colors by default, limited to 10 to 64); when there are more members than pool colors the lane color strategy decides, recycling existing colors (default) or auto-appending the midpoint between two neighbouring colors to the end of the pool (colors added this way and the next candidate cursor are stored with the other panel preferences in the browser, so a refresh keeps the same pool and cursor)
 - Handle reporting: a reporting tool allows the Agent to report process handles (e.g. subagent processes) that the plugin cannot identify on its own
-- Status and diagnostics: the panel reports one of three states (normal / degraded / data source unavailable; degradation has four causes - the query source fell back to a secondary command, some processes could be listed but not read (insufficient permissions), so their CPU lands in idle while their memory is absorbed by other applications, the round sampled nothing / missed the dsh root process, or an earlier snapshot exists while this round's query failed (the failure reason is attached then)), and the system info row lists the sampling time, platform, poll interval, logical processors, total memory, the container quota when present, the dsh process identity and the other-application process count, plus the unreadable process count when any process could not be read; CPU or memory values at or above 90% are highlighted (the threshold is always judged on the machine-wide basis, so switching the panel to the per-core view does not change when a warning appears)
+- Status and diagnostics: the panel reports one of three states (normal / degraded / data source unavailable; degradation has three causes: the query source fell back to a secondary command, some processes could be listed but not read (insufficient permissions), so their CPU lands in idle while their memory is absorbed by other applications, or the round sampled nothing / missed the dsh root process); when this round's query or the request itself fails, the panel shows data source unavailable, keeping the previous snapshot and attaching the failure reason when one exists), and the system info row lists the sampling time, platform, poll interval, logical processors, total memory, the container quota when present, the dsh process identity and the other-application process count, plus the unreadable process count when any process could not be read; CPU or memory values at or above 90% are highlighted (the threshold is always judged on the machine-wide basis, so switching the panel to the per-core view does not change when a warning appears)
 - Panel-only display: monitoring data is shown on the plugin UI panel only and is not exposed to dsh
 
 
 ## Installation
 
-This release supports dsh 0.2.1-rc.1 through 0.2.2-rc.3 (range `>=0.2.1-rc.1 <0.2.2-rc.0 || >=0.2.2-rc.0 <0.2.3-rc.1`): since 0.2.1-rc.1 dsh decides by the manifest `engines.dsh` range alone when one is declared (peers are then ignored), while 0.2.0-rc.2 checks only the dsh-prefixed `peerDependencies`; this plugin declares the same supported set in both places, and dsh 0.2.0-rc.2 or newer but outside that set is refused at installation and at startup; dsh older than 0.2.0-rc.2 has no compatibility gate and is not supported
+This release supports dsh 0.2.2-rc.1 through 0.3.0-rc.1 (range `>=0.2.2-rc.1 <0.2.3-rc.0 || >=0.3.0-rc.1 <0.3.1-rc.0`): since 0.2.1-rc.1 dsh decides by the manifest `engines.dsh` range alone when one is declared (peers are then ignored), while 0.2.0-rc.2 checks only the dsh-prefixed `peerDependencies`; this plugin declares the same supported set in both places, and dsh outside that set is refused at installation and at startup; dsh older than 0.2.0-rc.2 has no compatibility gate and is not supported; 0.2.2-rc.1 through 0.2.2-rc.5 and 0.3.0-rc.1 were checked version by version, and later revisions and stable releases of both lines are included on the same interfaces (the 0.3.0-rc.1 side was checked against published interfaces and sources only, not verified on a running instance); each segment ends before the next minor line's rc.0, so that line's alpha releases also fall inside the range and are not covered by any compatibility guarantee; dsh versions below 0.2.2 (including the 0.2.1 line) have been removed from the supported range and no longer receive plugin updates
 
-This plugin works in both the `web` and `desktop` dsh profiles, installed from the same package; only the UI host environment differs (Web UI session-area tab / the same slot on desktop), while collection and panel behavior stay identical (in-repository testing covers the `web` profile; `desktop` reuses the same package but has not been verified item by item)
+This plugin works in both the `web` and `desktop` dsh profiles, installed from the same package; only the UI host environment differs (Web UI session-area tab / the same slot on desktop), while collection and panel behavior stay identical (the `web` profile is verified on real machines; `desktop` reuses the same package but has not been verified item by item)
 
-Runtime requirement: Node.js 20 or newer (the `engines.node` field in `package.json`)
+Runtime requirement: Node.js 20 or newer (the `engines.node` field in `package.json`); building from source or installing from source requires Node.js 22.18 or newer, or 24.11 or newer (the engines requirement of the build tool tsdown) - installing and running the published package needs only 20
 
-Supported operating systems: Windows, Linux (including WSL) and macOS; other Unix-like platforms (the BSD variants, Solaris, AIX) reuse the macOS ps chain. Windows and Linux (including WSL) are covered by real-machine testing; macOS and the other platforms implement the same parsing rules but have not been verified on each platform
+Supported operating systems: Windows, Linux (including WSL) and macOS; other Unix-like platforms (the BSD variants, Solaris, AIX) reuse the macOS ps chain. Windows and Linux (including WSL) are verified on real machines; macOS and the other platforms reuse the same parsing rules without a per-platform verification guarantee
 
 Upgrading from an older version only needs the new package: plugin config and panel local preferences carry over unchanged, and reported handles are reported again by the Agent when needed
 
@@ -50,7 +50,7 @@ dsh plugin --profile <name> add dsh-system-monitor-plugin
 When distributing a tarball:
 
 ```sh
-dsh plugin --profile <name> add ./dsh-system-monitor-plugin-0.3.5.tgz
+dsh plugin --profile <name> add ./dsh-system-monitor-plugin-0.4.0.tgz
 ```
 
 
@@ -70,28 +70,6 @@ The handle fields of the reporting mechanism (identity, parent process, process 
 
 Plugin config keys (generated in the dsh settings page from the plugin schema): poll interval `pollInterval` (250 to 60000 ms, 1000 by default), in-lane names `laneNames`, view columns `columns`, CPU scope `cpuScope`, row retention rounds `retainRounds` (5 to 60, 10 by default), lane color pool `laneColorPool` (10 to 64 colors) and lane color strategy `laneColorStrategy`; the same keys in the panel's browser-side preferences take precedence over the plugin config
 
-
-## Directory Structure
-
-```
-dsh-system-monitor-plugin/
-├── .gitignore          # git ignore rules
-├── AGENTS.md           # development rules and project information
-├── COPYRIGHT           # copyright notice
-├── LICENSE             # license
-├── README.md           # Chinese main README
-├── README_en-US.md     # English README
-├── cordis.patch.yml    # config-layer patch
-├── package.json        # package manifest and build scripts
-├── pnpm-lock.yaml      # locked dependency versions
-├── pnpm-workspace.yaml # pnpm workspace declaration
-├── tsconfig.json       # type-check configuration
-├── tsdown.config.ts    # build configuration
-├── version.index.md    # version index
-├── docs/               # project docs (official plugin dev docs, dsh web tab guide, tech specs, tag and release spec)
-├── scripts/            # helper scripts (syntax check, client bundle check, post-pack cleanup and move, official docs check)
-└── src/                # project source (entry, config, constants, client, monitor, translation)
-```
 
 
 ## Copyright

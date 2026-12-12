@@ -14,7 +14,9 @@ const fs = require('node:fs')
 const path = require('node:path')
 
 // publish 不经过仓库根目录产出 tarball,此时清理只会删掉上一份可用产物
-if (process.env.npm_command === 'publish') {
+// 判据同时看 npm_command 与 npm_lifecycle_event: 不同包管理器对两者的设置不一致
+const publishing = process.env.npm_command === 'publish' || process.env.npm_lifecycle_event === 'publish'
+if (publishing) {
   console.log('clean-release: publish 不在仓库根产出 tarball,跳过清理')
   process.exit(0)
 }

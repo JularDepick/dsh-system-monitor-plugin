@@ -16,7 +16,7 @@
 import type { CSSProperties, ReactNode } from 'react'
 import { Fragment, useEffect, useRef, useState } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
-import type { PropsRuntime, TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsRuntime, TranslateNS } from '@deepseek-ai/dsh-client-ui-slots/client'
 // 类型面:conversation.view 槽的 SlotMap 合并(槽由 ui-conversation 声明)
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 // 类型面:ctx.slots 服务的 Context 合并(slots 服务由 ui-renderer 提供)
@@ -124,6 +124,20 @@ type PanelTranslate = TranslateNS<typeof PANEL_LOCALE_NAMESPACE>
 /** 面板组件 props:会话视图运行时座位 + locale 座位 */
 type MonitorTabProps = PropsRuntime<'conversation.view'> & { t: PanelTranslate }
 
+/**
+ * 数据端点的响应该有的最小形状: 采样时刻为数字,进程表与合计为可迭代结构。
+ * 缺字段时渲染期会直接抛错(整页空白),故更新状态前先挡一道。
+ */
+function isPlausibleSnapshot(value: unknown): value is MonitorSnapshot {
+  if (typeof value !== 'object' || value === null) return false
+  const candidate = value as Partial<MonitorSnapshot>
+  if (typeof candidate.sampledAt !== 'number') return false
+  if (candidate.sampledAt <= 0) return true
+  if (!Array.isArray(candidate.processes)) return false
+  if (typeof candidate.totals !== 'object' || candidate.totals === null) return false
+  return typeof candidate.pollInterval === 'number'
+}
+
 /** 分组表与占比条的一项(进程维度为单个进程,会话维度为一个会话/宿主/未归因) */
 interface ShareGroup {
   /** 分组键(进程维度为 pid,会话维度为会话标识或保留键) */
@@ -162,8 +176,10 @@ interface ShareGroup {
 /** 表格列定义:表头单元(由前一列 colSpan 覆盖时为 null)与内容自适应宽度 */
 interface PanelColumn {
   head: ReactNode | null
-  /** 内容自适应宽度(像素,含列宽下限):列宽先按它挤满,富余再按比例分配 */
+  /** 内容自适应宽度(像素):列宽先按它挤满,富余再按比例分配 */
   contentWidth: number
+  /** 列宽下限(像素):表格宽度不足时按它兜底,避免数值列被压到低于自身文本宽 */
+  minWidth?: number
   /**
    * 固定列宽(像素):给了该值即**不参与**自动分配(不按内容挤满,也不分富余),
    * 先从表格可用宽度里扣除,其余列再按内容比例分配;用于末尾的操作列。
@@ -336,21 +352,36 @@ function computeLaneWeights(values: readonly number[]): number[] {
   if (total <= 0) return values.map(() => 1 / count)
   // 成员很多时保底自动收窄,保证「非最大者」的份额够分
   const floor = Math.min(PANEL_SHARE_MEMBER_MIN_RATIO, (1 - PANEL_SHARE_MAX_SINGLE_RATIO) / count)
-  const largest = values.indexOf(Math.max(...values))
-  if (values[largest] / total <= PANEL_SHARE_MAX_SINGLE_RATIO) {
-    // 最大成员未超上限:全体按「保底 + 数值比例」铺满中段
-    const pool = 1 - count * floor
-    return values.map((value) => floor + pool * (value / total))
-  }
+  // 用归约代替 Math.max(...values):成员极多时展开传参会超出调用栈上限
+  const largest = values.reduce((best, value, index) => (value > values[best] ? index : best), 0)
+  const pool = 1 - count * floor
+  const proportional = values.map((value) => floor + pool * (value / total))
+  /*
+   * 判据用「保底 + 比例」的实际宽度:份额刚低于 1/3 时加上保底仍会越过封顶,
+   * 只看原始份额会让最大成员在 0.32 至 0.33 这段区间里超出上限
+   */
+  if (proportional[largest] <= PANEL_SHARE_MAX_SINGLE_RATIO) return proportional
+  /*
+   * 成员只有两三个时不做封顶:封顶后余量只能落到其余少数成员上,
+   * 份额小的成员反而拿到更宽的段(例如 95% 与 5% 会变成 1/3 与 2/3),
+   * 宽度与数值的次序被颠倒,比「一段偏宽」更容易读错
+   */
+  if (count <= 3) return proportional
   // 最大成员封顶:其余成员先取保底,剩余宽度按其数值比例分取(合计为 0 时等分)
   const restCount = count - 1
   const restTotal = total - values[largest]
   const restPool = 1 - PANEL_SHARE_MAX_SINGLE_RATIO - restCount * floor
-  return values.map((value, index) => {
+  const capped = values.map((value, index) => {
     if (index === largest) return PANEL_SHARE_MAX_SINGLE_RATIO
     if (restTotal > 0) return floor + restPool * (value / restTotal)
     return floor + restPool / restCount
   })
+  /*
+   * 封顶后仍要保证宽度随数值单调:其余成员里若有人的份额被余量推到超过最大成员,
+   * 说明这个维度的成员分布不适合封顶,退回按比例分配
+   */
+  const maxRest = capped.reduce((best, value, index) => (index === largest ? best : value > best ? value : best), 0)
+  return maxRest > PANEL_SHARE_MAX_SINGLE_RATIO ? proportional : capped
 }
 
 /**
@@ -505,7 +536,7 @@ body[data-ds-dark-theme] .sm-root {
 `
 
 /**
- * 内容列:宿主视图区与滚动容器均无内边距(0.2.0-rc.2 发布包核对,与 0.1.7-rc.2、0.1.5-rc.1 一致;0.2.1-rc.1 至 0.2.2-rc.2 的槽契约与平台模块表已复核一致),
+ * 内容列:宿主视图区与滚动容器均无内边距(0.2.0-rc.2 发布包核对,与 0.1.7-rc.2、0.1.5-rc.1 一致;0.2.2-rc.5 与 0.3.0-rc.1 的槽契约已复核一致,容器样式未逐项复测),
  * 间距与滚动兜底须由组件自带。
  * 宽度取 tab 区域可用宽度(仅超宽屏按 PANEL_MAX_WIDTH 收窄),不再对齐宿主对话列宽,
  * 否则在宽 tab 区域内会留下大片左右空白。
@@ -590,7 +621,14 @@ const headCellStyle: CSSProperties = {
 const actionCellStyle: CSSProperties = { ...cellStyle, padding: `3px 0` }
 
 /** 数据单元格 */
-const dataCellStyle: CSSProperties = { ...cellStyle, color: PANEL_TEXT_PRIMARY_COLOR }
+const dataCellStyle: CSSProperties = {
+  ...cellStyle,
+  color: PANEL_TEXT_PRIMARY_COLOR,
+  // 表格被压到极窄时数值列仍可能低于内容宽,统一省略而不画进相邻列
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+  whiteSpace: 'nowrap',
+}
 
 /** 占比条段标签单元格(居中、等宽数字、放不下时整格留空) */
 const shareLabelStyle: CSSProperties = {
@@ -1319,6 +1357,11 @@ const MonitorTab = (props: MonitorTabProps): ReactNode => {
         if (!response.ok) throw new Error(String(response.status))
         const data = (await response.json()) as MonitorSnapshot
         if (!alive) return
+        /*
+         * 形状校验: 服务端与客户端版本错配(宿主缓存了旧 bundle)时,缺字段会让渲染期
+         * 直接抛错并打空整页,故只接受形状完整的数据,其余按请求失败处理
+         */
+        if (!isPlausibleSnapshot(data)) throw new Error('snapshot shape')
         const failed = typeof data.error === 'string' && data.error.length > 0
         if (data.sampledAt > 0) {
           // 带着失败原因的旧快照:保留数据但改示徽章,不能清成「正常」
@@ -2116,42 +2159,47 @@ const MonitorTab = (props: MonitorTabProps): ReactNode => {
     contentWidth: 0,
     fixedWidth: PANEL_TABLE_ACTION_WIDTH,
   })
-  /** 名称列内容宽度(名称前还有色块与间距) */
-  const nameColumnWidth = (labels: readonly string[]): number =>
-    maxCellWidth(labels, PANEL_TABLE_NAME_MIN_WIDTH) + PANEL_SWATCH_SIZE + 6
+  /** 名称列下限(名称前还有色块与间距):内容宽度与列宽下限同源,避免压缩时低于下限 */
+  const nameColumnMinWidth = PANEL_TABLE_NAME_MIN_WIDTH + PANEL_SWATCH_SIZE + 6
+  /** 名称列内容宽度 */
+  const nameColumnWidth = (labels: readonly string[]): number => maxCellWidth(labels, nameColumnMinWidth)
   /** 进程维度表的列定义(内容宽度取表头文案与最长内容的较大者,并不低于列宽下限);
       可选列按本地偏好取舍,表头与行单元同源,隐藏时两处一起缺省,不会错位 */
   const processColumns: PanelColumn[] = [
-    { head: head(t('table.column.process')), contentWidth: nameColumnWidth(processGroups.map((group) => group.label)) },
+    {
+      head: head(t('table.column.process')),
+      contentWidth: nameColumnWidth(processGroups.map((group) => group.label)),
+      minWidth: nameColumnMinWidth,
+    },
     ...(columnVisible('pid') ? [{
       head: head(t('table.column.pid')),
       contentWidth: maxCellWidth([t('table.column.pid'), ...processes.map((sample) => String(sample.handle.pid))], PANEL_TABLE_PID_WIDTH),
+      minWidth: PANEL_TABLE_PID_WIDTH,
     }] : []),
     ...(columnVisible('parent') ? [{
       head: head(t('table.column.parent')),
-      contentWidth: maxCellWidth(
-        [t('table.column.parent'), ...processes.map((sample) => String(sample.handle.parentPid ?? ''))],
-        PANEL_TABLE_PARENT_WIDTH,
-      ),
+      contentWidth: maxCellWidth([t('table.column.parent'), ...processes.map((sample) => String(sample.handle.parentPid ?? ''))], PANEL_TABLE_PARENT_WIDTH),
+      minWidth: PANEL_TABLE_PARENT_WIDTH,
     }] : []),
     ...(columnVisible('session') ? [{
       head: head(t('table.column.session')),
       contentWidth: maxCellWidth([t('table.column.session'), ...processes.map(sessionLabelOf)], PANEL_TABLE_SESSION_WIDTH),
+      minWidth: PANEL_TABLE_SESSION_WIDTH,
     }] : []),
     {
       head: head(t('table.column.cpu')),
       contentWidth: maxCellWidth([t('table.column.cpu'), ...processGroups.map((group) => formatPercent(group.cpuPercent))], PANEL_TABLE_CPU_WIDTH),
+      minWidth: PANEL_TABLE_CPU_WIDTH,
     },
     {
       head: head(t('table.column.memory'), columnVisible('memoryPercent') ? 2 : 1),
-      contentWidth: maxCellWidth(
-        [t('table.column.memory'), ...processGroups.map((group) => formatBytes(group.memoryBytes))],
-        PANEL_TABLE_MEMORY_VALUE_WIDTH,
-      ),
+      contentWidth: maxCellWidth([t('table.column.memory'), ...processGroups.map((group) => formatBytes(group.memoryBytes))], PANEL_TABLE_MEMORY_VALUE_WIDTH),
+      minWidth: PANEL_TABLE_MEMORY_VALUE_WIDTH,
     },
     ...(columnVisible('memoryPercent') ? [{
       head: null,
       contentWidth: maxCellWidth(processGroups.map((group) => formatPercent(group.memoryPercent)), PANEL_TABLE_MEMORY_PERCENT_WIDTH),
+      minWidth: PANEL_TABLE_MEMORY_PERCENT_WIDTH,
     }] : []),
     actionColumn(),
   ]
@@ -2160,28 +2208,30 @@ const MonitorTab = (props: MonitorTabProps): ReactNode => {
    * 内容宽度按各自的行内容计算,故两张卡各自按自己的名称与数值分配列宽(不互相压缩)。
    */
   const groupCardColumns = (labels: readonly string[], groups: readonly ShareGroup[]): PanelColumn[] => [
-    { head: head(t('session.column.session')), contentWidth: nameColumnWidth(labels) },
+    {
+      head: head(t('session.column.session')),
+      contentWidth: nameColumnWidth(labels),
+      minWidth: nameColumnMinWidth,
+    },
     {
       head: head(t('session.column.processes')),
-      contentWidth: maxCellWidth(
-        [t('session.column.processes'), ...groups.map((group) => String(group.count))],
-        PANEL_TABLE_SESSION_COUNT_WIDTH,
-      ),
+      contentWidth: maxCellWidth([t('session.column.processes'), ...groups.map((group) => String(group.count))], PANEL_TABLE_SESSION_COUNT_WIDTH),
+      minWidth: PANEL_TABLE_SESSION_COUNT_WIDTH,
     },
     {
       head: head(t('table.column.cpu')),
       contentWidth: maxCellWidth([t('table.column.cpu'), ...groups.map((group) => formatPercent(group.cpuPercent))], PANEL_TABLE_CPU_WIDTH),
+      minWidth: PANEL_TABLE_CPU_WIDTH,
     },
     {
       head: head(t('table.column.memory'), columnVisible('memoryPercent') ? 2 : 1),
-      contentWidth: maxCellWidth(
-        [t('table.column.memory'), ...groups.map((group) => formatBytes(group.memoryBytes))],
-        PANEL_TABLE_MEMORY_VALUE_WIDTH,
-      ),
+      contentWidth: maxCellWidth([t('table.column.memory'), ...groups.map((group) => formatBytes(group.memoryBytes))], PANEL_TABLE_MEMORY_VALUE_WIDTH),
+      minWidth: PANEL_TABLE_MEMORY_VALUE_WIDTH,
     },
     ...(columnVisible('memoryPercent') ? [{
       head: null,
       contentWidth: maxCellWidth(groups.map((group) => formatPercent(group.memoryPercent)), PANEL_TABLE_MEMORY_PERCENT_WIDTH),
+      minWidth: PANEL_TABLE_MEMORY_PERCENT_WIDTH,
     }] : []),
     actionColumn(),
   ]
@@ -2197,41 +2247,32 @@ const MonitorTab = (props: MonitorTabProps): ReactNode => {
     {
       head: head(t('table.column.process')),
       contentWidth: nameColumnWidth(currentSessionGroups.map(rowLabel)),
+      minWidth: nameColumnMinWidth,
     },
     ...(columnVisible('pid') ? [{
       head: head(t('table.column.pid')),
-      contentWidth: maxCellWidth(
-        [t('table.column.pid'), ...currentSessionProcesses.map((sample) => String(sample.handle.pid))],
-        PANEL_TABLE_PID_WIDTH,
-      ),
+      contentWidth: maxCellWidth([t('table.column.pid'), ...currentSessionProcesses.map((sample) => String(sample.handle.pid))], PANEL_TABLE_PID_WIDTH),
+      minWidth: PANEL_TABLE_PID_WIDTH,
     }] : []),
     ...(columnVisible('parent') ? [{
       head: head(t('table.column.parent')),
-      contentWidth: maxCellWidth(
-        [t('table.column.parent'), ...currentSessionProcesses.map((sample) => String(sample.handle.parentPid ?? ''))],
-        PANEL_TABLE_PARENT_WIDTH,
-      ),
+      contentWidth: maxCellWidth([t('table.column.parent'), ...currentSessionProcesses.map((sample) => String(sample.handle.parentPid ?? ''))], PANEL_TABLE_PARENT_WIDTH),
+      minWidth: PANEL_TABLE_PARENT_WIDTH,
     }] : []),
     {
       head: head(t('table.column.cpu')),
-      contentWidth: maxCellWidth(
-        [t('table.column.cpu'), ...currentSessionGroups.map((group) => formatPercent(group.cpuPercent))],
-        PANEL_TABLE_CPU_WIDTH,
-      ),
+      contentWidth: maxCellWidth([t('table.column.cpu'), ...currentSessionGroups.map((group) => formatPercent(group.cpuPercent))], PANEL_TABLE_CPU_WIDTH),
+      minWidth: PANEL_TABLE_CPU_WIDTH,
     },
     {
       head: head(t('table.column.memory'), columnVisible('memoryPercent') ? 2 : 1),
-      contentWidth: maxCellWidth(
-        [t('table.column.memory'), ...currentSessionGroups.map((group) => formatBytes(group.memoryBytes))],
-        PANEL_TABLE_MEMORY_VALUE_WIDTH,
-      ),
+      contentWidth: maxCellWidth([t('table.column.memory'), ...currentSessionGroups.map((group) => formatBytes(group.memoryBytes))], PANEL_TABLE_MEMORY_VALUE_WIDTH),
+      minWidth: PANEL_TABLE_MEMORY_VALUE_WIDTH,
     },
     ...(columnVisible('memoryPercent') ? [{
       head: null,
-      contentWidth: maxCellWidth(
-        currentSessionGroups.map((group) => formatPercent(group.memoryPercent)),
-        PANEL_TABLE_MEMORY_PERCENT_WIDTH,
-      ),
+      contentWidth: maxCellWidth(currentSessionGroups.map((group) => formatPercent(group.memoryPercent)), PANEL_TABLE_MEMORY_PERCENT_WIDTH),
+      minWidth: PANEL_TABLE_MEMORY_PERCENT_WIDTH,
     }] : []),
     actionColumn(),
   ]

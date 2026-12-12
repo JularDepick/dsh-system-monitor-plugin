@@ -194,7 +194,14 @@ function unhookSubprocess(scope: symbol): void {
   for (const [service, hook] of [...hookedSpawns]) {
     hook.watchers.delete(scope)
     if (hook.watchers.size > 0) continue
-    if (service.spawn === hook.wrapped) service.spawn = hook.original
+    if (service.spawn === hook.wrapped) {
+      // 还原失败(实例方法变为只读或访问器抛错)也要丢弃记录,否则卸载期会再抛一次
+      try {
+        service.spawn = hook.original
+      } catch {
+        // 实例不可写:放弃还原
+      }
+    }
     hookedSpawns.delete(service)
   }
 }
@@ -206,6 +213,11 @@ function unhookSubprocess(scope: symbol): void {
  */
 function sweepStaleHooks(): void {
   for (const [service, hook] of [...hookedSpawns]) {
+    // 仍有作用域在使用就刷新心跳:只按心跳判定会把正在用的包装一并还原
+    if (hook.watchers.size > 0) {
+      hook.lastBeat = hookBeat
+      continue
+    }
     if (hookBeat - hook.lastBeat <= SPAWN_HOOK_STALE_BEATS) continue
     if (service.spawn === hook.wrapped) {
       try {
@@ -244,7 +256,16 @@ export function setup(ctx: Context, config: Config): void {
   ctx.effect(() => {
     hookSubprocess(ctx, watcher, scope)
     const off = ctx.on('internal/service', (name) => {
-      if (name === 'subprocess') hookSubprocess(ctx, watcher, scope)
+      if (name !== 'subprocess') return
+      /*
+       * 事件回调抛错会沿宿主服务装配路径弹出(emit 汇总后 throw AggregateError),
+       * 故与每轮轮询一样在回调内兜住:派生归属缺一轮不影响采集本身
+       */
+      try {
+        hookSubprocess(ctx, watcher, scope)
+      } catch {
+        // 挂钩失败退化为无派生归属
+      }
     })
     return () => {
       off()
@@ -316,7 +337,13 @@ export function setup(ctx: Context, config: Config): void {
   ctx.effect(() => {
     panel.attach(ctx)
     const off = ctx.on('internal/service', (name) => {
-      if (name === 'webServer') panel.attach(ctx)
+      if (name !== 'webServer') return
+      // 挂载失败留待下一轮轮询重试,不得让异常逃回宿主的服务装配路径
+      try {
+        panel.attach(ctx)
+      } catch {
+        // 路由暂不可用
+      }
     })
     return () => {
       off()

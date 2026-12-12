@@ -18,7 +18,14 @@
 import { readFileSync, readdirSync, statSync, existsSync } from 'node:fs'
 import { join, extname, resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import ts from 'typescript'
+/*
+ * 安装了 typescript 时做源码语法/词法解析; 发布包内不随包装开发依赖, 缺失时跳过该项并继续其余校验,
+ * 使包内自带的这份脚本在安装目录里仍可用(仓库与 CI 有开发依赖, 覆盖率不变)
+ */
+const tsModule = await import('typescript').catch(() => null)
+const ts = tsModule === null ? null : (tsModule.default ?? tsModule)
+const tsAvailable = ts !== null && typeof ts.transpileModule === 'function'
+if (!tsAvailable) console.log('语法验证: 未安装 typescript, 跳过源码语法解析(其余校验照常)')
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -33,9 +40,14 @@ function walk(dir, out = []) {
   return out
 }
 
+/** 源码目录是否存在: 安装包里只带翻译文件与脚本,源码侧断言只在仓库内生效 */
+const hasSource = existsSync(join(root, 'src', 'client'))
+
 function readUtf8(relative) {
   const full = join(root, relative)
   if (!existsSync(full)) {
+    // 包内副本没有源码时,依赖源码的断言按「未随包」跳过,其余校验照常
+    if (!hasSource && relative.startsWith('src/')) return null
     failures.push(relative + '  文件缺失')
     return null
   }
@@ -61,6 +73,8 @@ for (const file of targets) {
   if (!['.ts', '.tsx', '.mjs', '.cjs', '.js'].includes(ext)) continue
   // 类型声明副本只由 tsc 消费,transpileModule 对其无产出(第三方 .d.ts 会直接失败),按头部声明跳过
   if (/\.d\.(ts|mts|cts)$/.test(file)) continue
+  // 未安装 typescript 时无法解析语法,跳过该项但不影响其余校验
+  if (!tsAvailable) continue
   const text = readFileSync(file, 'utf8')
   const kind = ext === '.tsx' ? ts.ScriptKind.TSX : ext === '.ts' ? ts.ScriptKind.TS : ts.ScriptKind.JS
   const result = ts.transpileModule(text, {
@@ -134,8 +148,9 @@ for (const file of ['package.json', 'tsconfig.json']) {
     // 面板页脚的版本号取常量, 必须与 manifest 同值
     const constantText = readUtf8('src/constants.ts')
     const pluginVersion = constantText === null ? null : /export const PLUGIN_VERSION = '([^']+)'/.exec(constantText)
-    if (pluginVersion === null) failures.push('src/constants.ts  未找到 PLUGIN_VERSION')
-    else if (pluginVersion[1] !== pkg.version) {
+    // 安装包里不带源码,版本一致性在仓库内校验;包内只校验清单自身
+    if (pluginVersion === null && hasSource) failures.push('src/constants.ts  未找到 PLUGIN_VERSION')
+    else if (pluginVersion !== null && pluginVersion[1] !== pkg.version) {
       failures.push('src/constants.ts  PLUGIN_VERSION=' + pluginVersion[1] + ' 与 package.json 的 ' + String(pkg.version) + ' 不一致')
     }
     // 入口与 files 白名单要有实体; dist/ 不存在(未构建)时跳过, 与 check-client-bundle 同口径
@@ -182,6 +197,22 @@ const expectedFor = typeof packVersion === 'string' ? 'v' + packVersion : null
 // 以及通用标点区的弯引号与间隔号(规范明确不用的 ‘’“” 与 ·, 它们不在上面两个区间里)
 const CJK = /[\u00b7\u2018-\u201d\u3000-\u303f\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff\uff00-\uffef]/
 
+/** 校验 yyyy-MM-dd HH:mm:ss+HH:mm 的取值本身合法(月日时分秒范围、时区偏移上限) */
+function isRealDateTime(text) {
+  const match = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})([+-])(\d{2}):(\d{2})$/.exec(text)
+  if (match === null) return false
+  const [year, month, day, hour, minute, second] = match.slice(1, 7).map(Number)
+  const [sign, offsetHour, offsetMinute] = [match[7], Number(match[8]), Number(match[9])]
+  if (month < 1 || month > 12 || hour > 23 || minute > 59 || second > 59) return false
+  if (offsetHour > 14 || offsetMinute > 59) return false
+  if (offsetHour === 14 && offsetMinute > 0) return false
+  const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate()
+  // 2 月按平年算即可(这里只判断取值合法,不做闰年严格校验)
+  if (day < 1 || day > daysInMonth) return false
+  if (year === 0) return false
+  return sign === '+' || sign === '-'
+}
+
 function parseIni(name) {
   const text = readFileSync(join(iniDir, name), 'utf8')
   const result = { meta: new Map(), entries: new Map(), duplicates: [], text }
@@ -218,7 +249,30 @@ function parseIni(name) {
   return result
 }
 
-const placeholders = (text) => [...text.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort().join(',')
+/**
+ * 模板占位符序列(保持出现顺序,不排序)。
+ * 顺序参与比较: 同一组占位符换个先后会让译文读起来错位,排序后比较看不出这类漂移。
+ * 另外先校验花括号形态: 畸形写法(未闭合、空占位、双层花括号)命不中占位符正则,
+ * 不校验就会被当成「没有占位符」而静默判等。
+ */
+function placeholders(text) {
+  const opens = (text.match(/\{/g) ?? []).length
+  const closes = (text.match(/\}/g) ?? []).length
+  if (opens !== closes) return 'UNBALANCED'
+  const names = []
+  for (const match of text.matchAll(/\{([^{}]*)\}/g)) {
+    if (!/^\w+$/.test(match[1])) return 'MALFORMED:' + match[1]
+    names.push(match[1])
+  }
+  return names.join(',')
+}
+
+/** 占位符集合(排序,不关心先后): 用于「调用点实参」这类只关心集合是否齐全的比对 */
+function placeholderSet(text) {
+  const ordered = placeholders(text)
+  if (ordered === 'UNBALANCED' || ordered.startsWith('MALFORMED:')) return ordered
+  return ordered.split(',').filter((name) => name.length > 0).sort().join(',')
+}
 
 const iniByLang = new Map()
 for (const name of iniNames) {
@@ -236,13 +290,25 @@ for (const name of iniNames) {
   if (expectedFor !== null && ini.meta.get('for') !== expectedFor) {
     failures.push(name + '  [meta] for=' + String(ini.meta.get('for')) + ' 与 package.json 版本不符(期望 ' + expectedFor + ')')
   }
-  if (!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}$/.test(String(ini.meta.get('endtime')))) {
-    failures.push(name + '  [meta] endtime 不符合 yyyy-MM-dd HH:mm:ss+HH:mm')
+  const endtime = String(ini.meta.get('endtime'))
+  // 形状之外还要看取值: 2026-13-45 99:99:99+99:99 与 0000-00-00 00:00:00+00:00 都满足形状
+  if (!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}$/.test(endtime) || !isRealDateTime(endtime)) {
+    failures.push(name + '  [meta] endtime 不符合 yyyy-MM-dd HH:mm:ss+HH:mm 或取值不合法: ' + endtime)
   }
   if (ini.entries.size === 0) failures.push(name + '  [translation] 无词条')
   for (const [key, value] of ini.entries) {
     if (value.length === 0) failures.push(name + '  ' + key + ' 取值为空')
     if (lang.startsWith('en') && CJK.test(value)) failures.push(name + '  ' + key + ' 含中日韩或全角字符(英文文件不应出现)')
+  }
+  // 英文侧直接断言纯 ASCII: CJK 正则漏掉的区段(扩展部首、注音、竖排标点、星文面汉字等)
+  // 与 emoji 都在这条断言里,比逐段枚举区间更严格也更稳定
+  if (lang.startsWith('en')) {
+    for (const [key, value] of ini.entries) {
+      if (/[^\x00-\x7f]/.test(value)) failures.push(name + '  ' + key + ' 含非 ASCII 字符(英文文件应为纯 ASCII)')
+    }
+    for (const [key, value] of ini.meta) {
+      if (/[^\x00-\x7f]/.test(value)) failures.push(name + '  [meta] ' + key + ' 含非 ASCII 字符')
+    }
   }
 }
 
@@ -289,17 +355,29 @@ function compareTranslations(label, expected, actual, options = {}) {
       failures.push('src/client/i18n.ts  未找到 zhDictionary / enDictionary')
     } else {
       checked += 1
-      const dictOf = (text) => {
+      // 键名放宽到任意非引号文本: 收紧的正则会静默跳过格式不符的键, 让它们同时躲过键集与死键比对
+      const dictOf = (text, label) => {
         const map = new Map()
-        const re = /'([a-z][A-Za-z0-9.]*)':\s*'((?:[^'\\]|\\.)*)'/g
+        const duplicates = []
+        const re = /'([^']+)':\s*'((?:[^'\\]|\\.)*)'/g
         let match
-        while ((match = re.exec(text)) !== null) map.set(match[1], match[2])
+        while ((match = re.exec(text)) !== null) {
+          if (map.has(match[1])) duplicates.push(match[1])
+          map.set(match[1], match[2])
+        }
+        for (const key of duplicates) failures.push(label + '  重复键: ' + key)
         return map
       }
-      const dicts = { 'zh-CN': dictOf(source.slice(zhStart, enStart)), 'en-US': dictOf(source.slice(enStart)) }
-      for (const [key, value] of dicts['en-US']) {
-        if (value.length === 0) failures.push('i18n.ts(en-US)  ' + key + ' 取值为空')
-        if (CJK.test(value)) failures.push('i18n.ts(en-US)  ' + key + ' 含中日韩或全角字符')
+      const dicts = {
+        'zh-CN': dictOf(source.slice(zhStart, enStart), 'i18n.ts(zh-CN)'),
+        'en-US': dictOf(source.slice(enStart), 'i18n.ts(en-US)'),
+      }
+      // 两套字典逐键查空值与英文文件的非 ASCII: 只查 en 会漏掉 zh 侧的空取值
+      for (const [lang, dict] of Object.entries(dicts)) {
+        for (const [key, value] of dict) {
+          if (value.length === 0) failures.push('i18n.ts(' + lang + ')  ' + key + ' 取值为空')
+          if (lang.startsWith('en') && CJK.test(value)) failures.push('i18n.ts(en-US)  ' + key + ' 含中日韩或全角字符')
+        }
       }
       compareTranslations('i18n.ts(zh-CN) vs en-US', dicts['zh-CN'], dicts['en-US'])
       // 两套字典必须以 zh 与 en 注册进宿主 locale 服务:漏注册时宿主回退链最终落到 key 本身(原始 key 上屏)
@@ -307,9 +385,11 @@ function compareTranslations(label, expected, actual, options = {}) {
       if (registry === null) {
         failures.push('i18n.ts  未找到 panelDictionaries 注册表')
       } else {
-        for (const code of ['zh', 'en']) {
-          if (!new RegExp('\\b' + code + ':').test(registry[1])) {
-            failures.push('i18n.ts  panelDictionaries 未注册语言 ' + code)
+        // 只查「语言键存在」会漏掉把两套字典接反(zh 指向 enDictionary)的情形
+        const expectedMapping = { zh: 'zhDictionary', en: 'enDictionary' }
+        for (const [code, dictName] of Object.entries(expectedMapping)) {
+          if (!new RegExp('\\b' + code + ':\\s*' + dictName + '\\b').test(registry[1])) {
+            failures.push('i18n.ts  panelDictionaries 未把 ' + code + ' 映射到 ' + dictName)
           }
         }
       }
@@ -337,7 +417,8 @@ function compareTranslations(label, expected, actual, options = {}) {
         for (const call of client.matchAll(/\b(?:t|translate)\(\s*'([^']+)'\s*(?:,\s*(\{[^{}]*\}))?\s*\)/g)) {
           const template = dicts['zh-CN'].get(call[1])
           if (template === undefined) continue
-          const expected = placeholders(template)
+          // 实参是对象字面量,键序与模板里的占位先后无关,这里比集合
+          const expected = placeholderSet(template)
           // 只取对象字面量的键名(冒号前或简写),不取右侧表达式里的标识符
           const passed = call[2] === undefined
             ? ''
@@ -345,6 +426,18 @@ function compareTranslations(label, expected, actual, options = {}) {
           if (expected !== passed) {
             failures.push('index.tsx  ' + call[1] + ' 调用点传参与占位符不符: [' + passed + '] vs [' + expected + ']')
           }
+        }
+        /*
+         * 覆盖不到的调用点必须报出来: 正则不认嵌套花括号,参数对象里再套一层、
+         * 或传的不是对象字面量时整条会被跳过,静默跳过等于少校验一条
+         */
+        const covered = new Set()
+        for (const call of client.matchAll(/\b(?:t|translate)\(\s*'([^']+)'\s*(?:,\s*(\{[^{}]*\}))?\s*\)/g)) {
+          covered.add(call.index)
+        }
+        for (const call of client.matchAll(/\b(?:t|translate)\(\s*'([^']+)'\s*,/g)) {
+          if (covered.has(call.index)) continue
+          failures.push('index.tsx  ' + call[1] + ' 调用点写法无法自动校验(参数含嵌套花括号或非对象字面量),请人工确认')
         }
         // 死键: 词条必须在界面源码里被引用(动态键的取值也是字面量,仍能命中)
         const corpus = walk(join(root, 'src'))

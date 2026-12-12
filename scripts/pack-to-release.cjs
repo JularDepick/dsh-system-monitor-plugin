@@ -21,7 +21,9 @@ const expected = `${pkg.name}-${pkg.version}.tgz`
 
 // npm/pnpm publish 的 tarball 生成在临时目录而不是包根:此时不归位,也不视为失败,
 // 否则发布流程会被本脚本的退出码打断
-if (process.env.npm_command === 'publish') {
+// 判据同时看 npm_command 与 npm_lifecycle_event: 不同包管理器对两者的设置不一致
+const publishing = process.env.npm_command === 'publish' || process.env.npm_lifecycle_event === 'publish'
+if (publishing) {
   console.log('postpack: publish 由包管理器自行打包,跳过 release/ 归位')
   process.exit(0)
 }

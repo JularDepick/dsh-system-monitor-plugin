@@ -9,7 +9,7 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import { MAX_HANDLE_NAME_LENGTH, MAX_HANDLE_SESSION_ID_LENGTH, MAX_REPORTED_HANDLES, REPORT_TOOL_NAME } from '../constants'
+import { MAX_HANDLE_NAME_LENGTH, MAX_HANDLE_SESSION_ID_LENGTH, MAX_REPORTED_HANDLES, PID_MAX, REPORT_TOOL_NAME } from '../constants'
 import { callerSessionId } from './attribution'
 import type { ProcessCollector } from './collector'
 import type { ProcessHandle, ReportReceipt } from './types'
@@ -18,7 +18,10 @@ import type { ProcessHandle, ReportReceipt } from './types'
 function validateHandle(raw: unknown): string | null {
   if (typeof raw !== 'object' || raw === null) return '句柄必须是对象'
   const item = raw as Record<string, unknown>
-  if (!Number.isInteger(item.pid) || (item.pid as number) <= 0) return '进程标识必须为正整数'
+  // 安全整数与平台 pid 上限: 1e21 这类值也是整数,不设上限会白占一个名额到宽限耗尽
+  if (!Number.isSafeInteger(item.pid) || (item.pid as number) <= 0 || (item.pid as number) > PID_MAX) {
+    return '进程标识必须为正整数且不超过 ' + PID_MAX
+  }
   if (item.name !== undefined && typeof item.name !== 'string') return '可读名称必须为字符串'
   if (typeof item.name === 'string' && item.name.length > MAX_HANDLE_NAME_LENGTH) {
     return `可读名称不得超过 ${MAX_HANDLE_NAME_LENGTH} 个字符`
@@ -26,7 +29,8 @@ function validateHandle(raw: unknown): string | null {
   if (item.parentPid !== undefined && (!Number.isInteger(item.parentPid) || (item.parentPid as number) <= 0)) {
     return '父进程标识必须为正整数'
   }
-  if (item.sessionId !== undefined && (typeof item.sessionId !== 'string' || item.sessionId.length === 0)) {
+  if (typeof item.name === 'string' && item.name.trim().length === 0) return '可读名称不得为空白'
+  if (item.sessionId !== undefined && (typeof item.sessionId !== 'string' || item.sessionId.trim().length === 0)) {
     return '会话标识必须为非空字符串'
   }
   if (typeof item.sessionId === 'string' && item.sessionId.length > MAX_HANDLE_SESSION_ID_LENGTH) {
@@ -54,7 +58,8 @@ export function registerReporter(ctx: Context, collector: ProcessCollector): voi
            * 类型与取值判定由 validateHandle 承担,多余字段忽略(additionalProperties 放开)
            */
           properties: {
-            pid: { type: 'json', required: true, description: '进程标识(正整数)' },
+            /* pid 在 schema 上也不设 required:缺失时由 validateHandle 逐条拒绝,否则框架前置校验会让整批 INVALID_ARGS */
+            pid: { type: 'json', description: '进程标识(正整数)' },
             name: { type: 'json', description: '进程可读名称(字符串)' },
             parentPid: { type: 'json', description: '父进程标识(正整数,可选)' },
             sessionId: { type: 'json', description: '所属会话标识(非空字符串,缺省取发起本次调用的会话)' },
@@ -78,6 +83,8 @@ export function registerReporter(ctx: Context, collector: ProcessCollector): voi
       const accepted: ProcessHandle[] = []
       const seen = new Set<number>()
       const rejectedPids = new Set<number>()
+      /** 同批内被去重丢弃的条数(要在回执里说清,否则模型无法知道有条目被合并) */
+      let duplicated = 0
       for (const raw of incoming) {
         const reason = validateHandle(raw)
         if (reason) {
@@ -97,7 +104,10 @@ export function registerReporter(ctx: Context, collector: ProcessCollector): voi
          * 去重放在逐条校验之后:先按 pid 去重时,同 pid 若先出现一条非法项,
          * 后面那条合法项会被当成重复项直接丢弃(既不纳入监控,也不产生自己的拒绝原因)
          */
-        if (seen.has(handle.pid)) continue
+        if (seen.has(handle.pid)) {
+          duplicated += 1
+          continue
+        }
         seen.add(handle.pid)
         // 未显式标注会话时按调用方会话归属(模型只报 pid 也能落进正确的会话维度)
         accepted.push(handle.sessionId === undefined && fallbackSession !== undefined
@@ -110,11 +120,12 @@ export function registerReporter(ctx: Context, collector: ProcessCollector): voi
       collector.mergeReported(list)
       const detail = rejected.length > 0 ? `;拒绝 ${rejected.length} 项` : ''
       const overflowDetail = overflow > 0 ? `;另有 ${overflow} 条超出单次上限 ${MAX_REPORTED_HANDLES} 条未纳入` : ''
+      const duplicateDetail = duplicated > 0 ? `;${duplicated} 条进程标识重复已合并` : ''
       const receipt: ReportReceipt = {
         // 只计实际纳入采集集合的条数:超出单次上限被截断的项不算已纳入(否则数值与真实丢弃条数不符)
         accepted: list.length,
         rejected,
-        message: `已纳入监控 ${list.length} 个进程${detail}${overflowDetail}`,
+        message: `已纳入监控 ${list.length} 个进程${detail}${duplicateDetail}${overflowDetail}`,
       }
       return JSON.stringify(receipt)
     },

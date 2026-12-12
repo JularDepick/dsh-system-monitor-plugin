@@ -14,7 +14,11 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { createContext, runInContext } from 'node:vm'
 
-/** 宿主平台模块表(与 tsdown 的外部化清单保持一致) */
+/**
+ * 客户端产物允许 require 的模块(与 tsdown 的外部化清单保持一致)。
+ * 两代宿主的解析口径不同(0.2.2 的静态表 / 0.3 起的模块图与 provides),
+ * 但这三个裸说明符在两者里都能解析到同一个客户端面,故清单同值
+ */
 const PLATFORM_MODULES = ['react', 'react/jsx-runtime', '@deepseek-ai/dsh-client-ui-primitives']
 
 const file = 'dist/client.js'
@@ -66,6 +70,17 @@ if (!existsSync(file)) {
   const required = [...new Set([...text.matchAll(/require\(\s*(['"])([^'"]+)\1\s*\)/g)].map((m) => m[2]))].sort()
   for (const name of required) {
     if (!PLATFORM_MODULES.includes(name)) failures.push('require 了平台模块表之外的包: ' + name)
+  }
+
+  // 2a. 清单声明的外部模块请求必须在允许清单内:0.3 起宿主按 dsh.client.external 排定到达顺序,
+  // 声明了没被外部化的包会让宿主等一个永远不会注册的行,多声明则掩盖真实依赖
+  const declaredExternals = pkg.dsh?.client?.external
+  if (declaredExternals !== undefined && !Array.isArray(declaredExternals)) {
+    failures.push('dsh.client.external 不是数组')
+  } else {
+    for (const name of declaredExternals ?? []) {
+      if (!PLATFORM_MODULES.includes(name)) failures.push('dsh.client.external 声明了允许清单之外的包: ' + name)
+    }
   }
 
   // 2b. 外部化清单与 tsdown 配置必须同值(两份清单分开维护,漏改会让白名单静默放宽)
