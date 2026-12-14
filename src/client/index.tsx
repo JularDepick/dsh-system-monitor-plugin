@@ -113,7 +113,7 @@ import { normalizeTableSort, sortRows } from '../monitor/table-sort'
 import { layoutColumnWidths } from '../monitor/table-layout'
 import type { TableSort } from '../monitor/table-sort'
 import { RowRetention } from '../monitor/retention'
-import { normalizeLaneColor, normalizeLaneColorPool, normalizeLaneColorStrategy, planLaneColors, mixLaneColors } from '../monitor/lane-colors'
+import { normalizeLaneColor, normalizeLaneColorPool, normalizeLaneColorStrategy, nextLaneColor, planLaneColors } from '../monitor/lane-colors'
 import type { LaneColorStrategy } from '../monitor/lane-colors'
 import type { RetainedRow } from '../monitor/retention'
 import type { MonitorSnapshot, ProcessOwner, ResourceSample } from '../monitor/types'
@@ -600,7 +600,7 @@ const cardMetaStyle: CSSProperties = {
   ...PANEL_TYPOGRAPHY.caption,
 }
 
-/** 表格数据单元格(守则:表格默认水平居中;显式盒模型防宿主继承) */
+/** 表格数据单元格(水平居中;显式盒模型防宿主继承) */
 const cellStyle: CSSProperties = {
   boxSizing: 'border-box',
   padding: `3px ${PANEL_CELL_PADDING_X}px`,
@@ -1490,18 +1490,15 @@ const MonitorTab = (props: MonitorTabProps): ReactNode => {
   }
 
   /**
-   * 追加一个颜色:取池尾与池首之间的插值色,使新增色与相邻色协调。
-   * 依次尝试多个插值位置,避免算出的色已在池内而被归一化去重,表现为点击无反应。
+   * 可追加的新色: 池未满且仍能算出池外颜色时为具体色值,否则为 null。
+   * 渲染期算一次供按钮禁用判断,点击时复用同一判定,避免点击无反应。
+   * 新色追加到池尾而非插入既有成员之间:插入会移动下标,已分配的颜色整体位移。
    */
+  const addableLaneColor = lanePool.length >= MAX_LANE_COLOR_POOL_SIZE ? null : nextLaneColor(lanePool)
+  /** 追加一个颜色:取相邻两色之间的插值色,使新增色与相邻色协调 */
   const addLaneColor = (): void => {
-    if (lanePool.length >= MAX_LANE_COLOR_POOL_SIZE) return
-    const last = lanePool[lanePool.length - 1] ?? '#3d7ea6'
-    const first = lanePool[0] ?? '#12a3b4'
-    const candidate = [0.5, 0.25, 0.75, 0.125, 0.375, 0.0625, 0.1875, 0.3125, 0.4375, 0.5625, 0.6875, 0.8125, 0.9375]
-      .map((ratio) => mixLaneColors(last, first, ratio))
-      .find((color) => !lanePool.includes(color))
-    if (candidate === undefined) return
-    setPreference('laneColorPool', [...lanePool, candidate])
+    if (addableLaneColor === null) return
+    setPreference('laneColorPool', [...lanePool, addableLaneColor])
   }
 
   /** 移除池内某个颜色:不低于下限时才允许,避免池被删空 */
@@ -1518,7 +1515,7 @@ const MonitorTab = (props: MonitorTabProps): ReactNode => {
 
   /**
    * 导出反馈状态:空闲 / 已复制 / 复制失败。
-   * 反馈就地显示在按钮上(守则禁止浏览器原声弹窗),2 秒后回到空闲。
+   * 反馈就地显示在按钮上(不使用浏览器原声弹窗),2 秒后回到空闲。
    */
   const [exportState, setExportState] = useState<'idle' | 'copied' | 'failed'>('idle')
   const exportTimer = useRef<number | null>(null)
@@ -1717,7 +1714,7 @@ const MonitorTab = (props: MonitorTabProps): ReactNode => {
               ))}
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              <Button variant="ghost" size="sm" disabled={lanePool.length >= MAX_LANE_COLOR_POOL_SIZE} onClick={addLaneColor}>{t('config.laneColorAdd')}</Button>
+              <Button variant="ghost" size="sm" disabled={addableLaneColor === null} onClick={addLaneColor}>{t('config.laneColorAdd')}</Button>
               <Button variant="ghost" size="sm" onClick={resetLaneColorPool}>{t('config.laneColorReset')}</Button>
             </div>
             <span style={{ color: PANEL_TEXT_TERTIARY_COLOR, ...PANEL_TYPOGRAPHY.caption }}>

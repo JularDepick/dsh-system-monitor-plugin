@@ -1,7 +1,9 @@
-# Agent 运行时守则、项目信息与本地索引(均不入版本控制)
+# 本地维护文件(不入版本控制)
 AGENTS.md
 AGENTS.project.md
 version.index.md
+.agent/
+.agents/
 
 # 依赖与缓存
 node_modules/
@@ -13,8 +15,6 @@ pnpm-debug.log*
 # 临时目录
 temp/
 tmp/
-.agent*/
-.agents/
 .skills/
 
 # 构建与发布产物

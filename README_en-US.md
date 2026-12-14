@@ -2,7 +2,7 @@
 
 # dsh-system-monitor-plugin
 
-[![Version](https://img.shields.io/badge/Version-0.4.0-green)](https://github.com/JularDepick/dsh-system-monitor-plugin/releases)
+[![Version](https://img.shields.io/badge/Version-0.4.1-green)](https://github.com/JularDepick/dsh-system-monitor-plugin/releases)
 [![Copyright](https://img.shields.io/badge/Copyright-JularDepick-0066AA)](./COPYRIGHT)
 [![License](https://img.shields.io/badge/License-Apache--2.0-blue)](./LICENSE)
 
@@ -31,11 +31,11 @@ Supports the dsh 0.2.2 line and the 0.3.0 line (nothing below 0.2.2 and nothing 
 
 ## Installation
 
-This release supports dsh 0.2.2-rc.1 through 0.3.0-rc.1 (range `>=0.2.2-rc.1 <0.2.3-rc.0 || >=0.3.0-rc.1 <0.3.1-rc.0`): since 0.2.1-rc.1 dsh decides by the manifest `engines.dsh` range alone when one is declared (peers are then ignored), while 0.2.0-rc.2 checks only the dsh-prefixed `peerDependencies`; this plugin declares the same supported set in both places, and dsh outside that set is refused at installation and at startup; dsh older than 0.2.0-rc.2 has no compatibility gate and is not supported; 0.2.2-rc.1 through 0.2.2-rc.5 and 0.3.0-rc.1 were checked version by version, and later revisions and stable releases of both lines are included on the same interfaces (the 0.3.0-rc.1 side was checked against published interfaces and sources only, not verified on a running instance); each segment ends before the next minor line's rc.0, so that line's alpha releases also fall inside the range and are not covered by any compatibility guarantee; dsh versions below 0.2.2 (including the 0.2.1 line) have been removed from the supported range and no longer receive plugin updates
+This release supports dsh 0.2.2-rc.1 through 0.3.0-rc.2 (range `>=0.2.2-rc.1 <0.2.3-rc.0 || >=0.3.0-rc.1 <0.3.1-rc.0`): since 0.2.1-rc.1 dsh decides by the manifest `engines.dsh` range alone when one is declared (peers are then ignored), while 0.2.0-rc.2 checks only the dsh-prefixed `peerDependencies`; this plugin declares the same supported set in both places, and dsh outside that set is refused at installation and at startup; dsh older than 0.2.0-rc.2 has no compatibility gate and is not supported; 0.2.2-rc.1 through 0.2.2-rc.5 and 0.3.0-rc.1, 0.3.0-rc.2 were checked version by version, and later revisions and stable releases of both lines are included on the same interfaces (the 0.3.0-rc.1 side is verified on a running instance; the 0.3.0-rc.2 side was checked statically against the published packages and sources, not verified on a running instance); each segment ends before the next minor line's rc.0, so that line's alpha releases also fall inside the range and are not covered by any compatibility guarantee; dsh versions below 0.2.2 (including the 0.2.1 line) have been removed from the supported range and no longer receive plugin updates
 
 This plugin works in both the `web` and `desktop` dsh profiles, installed from the same package; only the UI host environment differs (Web UI session-area tab / the same slot on desktop), while collection and panel behavior stay identical (the `web` profile is verified on real machines; `desktop` reuses the same package but has not been verified item by item)
 
-Runtime requirement: Node.js 20 or newer (the `engines.node` field in `package.json`); building from source or installing from source requires Node.js 22.18 or newer, or 24.11 or newer (the engines requirement of the build tool tsdown) - installing and running the published package needs only 20
+Runtime requirement: Node.js 20 or newer (the `engines.node` field in `package.json`); building from source or installing from source requires Node.js 22.18 or newer on the 22.x line, or 24.11 or newer (the engines requirement of the build tool tsdown) - installing and running the published package needs only 20
 
 Supported operating systems: Windows, Linux (including WSL) and macOS; other Unix-like platforms (the BSD variants, Solaris, AIX) reuse the macOS ps chain. Windows and Linux (including WSL) are verified on real machines; macOS and the other platforms reuse the same parsing rules without a per-platform verification guarantee
 
@@ -50,7 +50,7 @@ dsh plugin --profile <name> add dsh-system-monitor-plugin
 When distributing a tarball:
 
 ```sh
-dsh plugin --profile <name> add ./dsh-system-monitor-plugin-0.4.0.tgz
+dsh plugin --profile <name> add ./dsh-system-monitor-plugin-0.4.1.tgz
 ```
 
 

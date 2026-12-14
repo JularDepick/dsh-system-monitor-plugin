@@ -2,7 +2,7 @@
  * 全局常量与设计细节
  *
  * 可个性化修改但不影响核心功能的设计细节统一在此处隔离存放,
- * 具体索引同步登记于 AGENTS.md 设计细节段。
+ * 具体索引与取值说明随源码目录旁的说明文档维护。
  * 作者:JularDepick
  */
 
@@ -13,7 +13,7 @@ export const PLUGIN_NAME = 'dsh-system-monitor-plugin'
  * 插件版本号(面板页脚展示)。
  * 必须与 package.json 的 version 同步,迭代版本号时一并更新(见 version.index.md)。
  */
-export const PLUGIN_VERSION = '0.4.0'
+export const PLUGIN_VERSION = '0.4.1'
 
 /** 资源采集轮询间隔默认值(毫秒) */
 export const DEFAULT_POLL_INTERVAL = 1000
@@ -63,13 +63,13 @@ export const REPORT_TOOL_NAME = 'system_monitor_report'
 /** 系统进程查询超时(毫秒) */
 export const QUERY_TIMEOUT_MS = 10000
 
+/** 进程标识上限(32 位 pid_t 的有符号上限;超出它的值不可能对应真实进程) */
+export const PID_MAX = 0x7fffffff
+
 /**
  * 单次汇报的句柄条数上限:超出部分不进拒绝列表(那会让拒绝计数与真实丢弃条数不符),
  * 而是在回执文案里给出真实条数;上限本身避免一次调用把任意多 pid 灌进采集集合而使快照体量线性膨胀
  */
-/** 进程标识上限(与 Linux pid_max 的 32 位口径一致;超出它的值不可能对应真实进程) */
-export const PID_MAX = 0x7fffffff
-
 export const MAX_REPORTED_HANDLES = 256
 
 /** 汇报句柄的可读名称长度上限(字符),超出按拒绝处理 */
@@ -189,13 +189,6 @@ export const PANEL_FIRST_SAMPLE_WAIT_MS = QUERY_TIMEOUT_MS * QUERY_FALLBACK_SOUR
  * 没有超时的话,一次挂起的请求会让串行轮询再也排不上下一轮,面板停在旧帧且无法自愈。
  */
 export const PANEL_REQUEST_TIMEOUT_MS = PANEL_FIRST_SAMPLE_WAIT_MS + 5000
-
-/**
- * 派生包装的存活心跳阈值(轮次)。
- * 宿主替换 subprocess 实例后,旧实例的包装记录不再被任何作用域取用,
- * 心跳超过该轮数即还原包装并丢弃记录,避免模块级映射长期持有旧实例与观察器。
- */
-export const SPAWN_HOOK_STALE_BEATS = 120
 
 /**
  * 派生锚点表的条数上限。

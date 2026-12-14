@@ -11,7 +11,7 @@
 import { basename } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Config } from '../config'
-import { DEFAULT_POLL_INTERVAL, MAX_POLL_INTERVAL, MIN_POLL_INTERVAL, SPAWN_HOOK_STALE_BEATS } from '../constants'
+import { DEFAULT_POLL_INTERVAL, MAX_POLL_INTERVAL, MIN_POLL_INTERVAL } from '../constants'
 import { OwnerResolver, readProcessEnviron } from './attribution'
 import type { SessionInfo } from './attribution'
 import { ProcessCollector, createPlatformQuery } from './collector'
@@ -57,8 +57,6 @@ interface SpawnHook {
   wrapped: SubprocessFace['spawn']
   /** 各插件作用域各自的派生观察器(按注册顺序打开派生窗口) */
   watchers: Map<symbol, ChildSpawnWatcher>
-  /** 最近一次被某个作用域取用的心跳,用于清理宿主已替换掉的旧实例条目 */
-  lastBeat: number
 }
 
 /**
@@ -72,9 +70,6 @@ const hookedSpawns = new Map<SubprocessFace, SpawnHook>()
 
 /** Cordis 服务经代理暴露给上下文,该全局符号指向服务实例本体(包装落在本体上才稳定可查) */
 const CORDIS_ORIGINAL = Symbol.for('cordis.original')
-
-/** 派生包装的存活心跳:每个轮询轮次递增一次,用于识别已不再被任何作用域取用的实例包装 */
-let hookBeat = 0
 
 /** 取宿主服务实例本体(取不到原始实例时退回代理本身) */
 function serviceInstance(view: SubprocessFace): SubprocessFace {
@@ -147,14 +142,18 @@ function readTerminalOwners(ctx: Context): Map<number, string> {
  */
 function hookSubprocess(ctx: Context, watcher: ChildSpawnWatcher, scope: symbol): void {
   const view = ctx.get('subprocess') as unknown as SubprocessFace | undefined
-  if (view === undefined || typeof view.spawn !== 'function') return
+  if (view === undefined || typeof view.spawn !== 'function') {
+    // 服务被撤销:本作用域不再指向任何实例,旧实例上的包装同样要摘除
+    detachScopeFromOtherServices(scope, null)
+    return
+  }
   const service = serviceInstance(view)
+  // 宿主换了服务实例:先把本作用域从旧实例的包装上摘除,旧包装随即可还原(不再依赖心跳扫描)
+  detachScopeFromOtherServices(scope, service)
   const existing = hookedSpawns.get(service)
   // 该实例已有包装:本作用域登记自己的观察器即可,不重复包装
   if (existing !== undefined) {
     existing.watchers.set(scope, watcher)
-    // 心跳用于清理宿主替换实例后残留的旧条目(见 sweepStaleHooks)
-    existing.lastBeat = hookBeat
     // 宿主就地替换了派生方法(热更新):原包装已不在实例上,按当前方法重新包装,派生归属不会静默失效
     if (service.spawn === existing.wrapped) return
   }
@@ -165,7 +164,7 @@ function hookSubprocess(ctx: Context, watcher: ChildSpawnWatcher, scope: symbol)
   const instanceSpawn = (service as unknown as { spawn?: unknown }).spawn
   const original = (typeof instanceSpawn === 'function' ? instanceSpawn : view.spawn) as SubprocessFace['spawn']
   // 重新包装时沿用原记录(保留已登记的作用域),基准则换成实例当前的方法
-  const hook: SpawnHook = existing ?? { original, wrapped: original, watchers: new Map(), lastBeat: hookBeat }
+  const hook: SpawnHook = existing ?? { original, wrapped: original, watchers: new Map() }
   hook.original = original
   const wrapped = function (this: unknown, spec: unknown, ...rest: unknown[]): unknown {
     /*
@@ -185,7 +184,6 @@ function hookSubprocess(ctx: Context, watcher: ChildSpawnWatcher, scope: symbol)
   }
   hook.wrapped = wrapped
   hook.watchers.set(scope, watcher)
-  hook.lastBeat = hookBeat
   hookedSpawns.set(service, hook)
 }
 
@@ -207,23 +205,22 @@ function unhookSubprocess(scope: symbol): void {
 }
 
 /**
- * 清理长期未被任何作用域取用的包装记录。
+ * 把某作用域从其它实例的包装上摘除。
  * 宿主重新 provide 一个新的 subprocess 实例而本插件保持加载时,旧实例条目只进不出,
- * 会连同其观察器一起被模块级 Map 强引用;心跳超过阈值即还原包装并丢弃记录。
+ * 会连同其观察器一起被模块级 Map 强引用;换实例的那一刻就摘除并还原,不留待后续轮次。
+ * 只按心跳扫描无法覆盖该场景:作用域注销时归零的条目已在此前的注销里删掉,
+ * 剩下的条目都还有作用域在用,永远不会被判为陈旧。
  */
-function sweepStaleHooks(): void {
+function detachScopeFromOtherServices(scope: symbol, keep: SubprocessFace | null): void {
   for (const [service, hook] of [...hookedSpawns]) {
-    // 仍有作用域在使用就刷新心跳:只按心跳判定会把正在用的包装一并还原
-    if (hook.watchers.size > 0) {
-      hook.lastBeat = hookBeat
-      continue
-    }
-    if (hookBeat - hook.lastBeat <= SPAWN_HOOK_STALE_BEATS) continue
+    if (keep !== null && service === keep) continue
+    if (!hook.watchers.delete(scope)) continue
+    if (hook.watchers.size > 0) continue
     if (service.spawn === hook.wrapped) {
       try {
         service.spawn = hook.original
       } catch {
-        // 实例不可写:只丢记录
+        // 实例不可写:放弃还原
       }
     }
     hookedSpawns.delete(service)
@@ -287,14 +284,12 @@ export function setup(ctx: Context, config: Config): void {
   // 轮询采集:激活即执行首轮,卸载时自动清理;每轮先刷新宿主侧归属信息
   ctx.effect(() => {
     const tick = (): void => {
-      hookBeat += 1
       /*
        * 派生包装每轮复验:宿主就地替换派生方法时不产生 internal/service 事件,
        * 只靠事件挂钩会让包装被覆盖后永久消失(面板路由同样按轮补挂,两者保持一致)
        */
       try {
         hookSubprocess(ctx, watcher, scope)
-        sweepStaleHooks()
       } catch {
         // 复验失败不影响本轮采集
       }

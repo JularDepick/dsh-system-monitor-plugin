@@ -26,8 +26,13 @@ function validateHandle(raw: unknown): string | null {
   if (typeof item.name === 'string' && item.name.length > MAX_HANDLE_NAME_LENGTH) {
     return `可读名称不得超过 ${MAX_HANDLE_NAME_LENGTH} 个字符`
   }
-  if (item.parentPid !== undefined && (!Number.isInteger(item.parentPid) || (item.parentPid as number) <= 0)) {
-    return '父进程标识必须为正整数'
+  // 与进程标识同一口径: 安全整数与平台 pid 上限,且父进程不可能等于自身
+  if (item.parentPid !== undefined) {
+    const parentPid = item.parentPid
+    if (!Number.isSafeInteger(parentPid) || (parentPid as number) <= 0 || (parentPid as number) > PID_MAX) {
+      return '父进程标识必须为正整数且不超过 ' + PID_MAX
+    }
+    if (parentPid === item.pid) return '父进程标识不能与进程标识相同'
   }
   if (typeof item.name === 'string' && item.name.trim().length === 0) return '可读名称不得为空白'
   if (item.sessionId !== undefined && (typeof item.sessionId !== 'string' || item.sessionId.trim().length === 0)) {
@@ -59,9 +64,9 @@ export function registerReporter(ctx: Context, collector: ProcessCollector): voi
            */
           properties: {
             /* pid 在 schema 上也不设 required:缺失时由 validateHandle 逐条拒绝,否则框架前置校验会让整批 INVALID_ARGS */
-            pid: { type: 'json', description: '进程标识(正整数)' },
+            pid: { type: 'json', description: '进程标识(正整数,不超过 2147483647)' },
             name: { type: 'json', description: '进程可读名称(字符串)' },
-            parentPid: { type: 'json', description: '父进程标识(正整数,可选)' },
+            parentPid: { type: 'json', description: '父进程标识(可选;正整数,不超过 2147483647,且不得与进程标识相同)' },
             sessionId: { type: 'json', description: '所属会话标识(非空字符串,缺省取发起本次调用的会话)' },
           },
           additionalProperties: true,

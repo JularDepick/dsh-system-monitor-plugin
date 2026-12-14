@@ -2,7 +2,7 @@
 
 # dsh-system-monitor-plugin
 
-[![Version](https://img.shields.io/badge/Version-0.4.0-green)](https://github.com/JularDepick/dsh-system-monitor-plugin/releases)
+[![Version](https://img.shields.io/badge/Version-0.4.1-green)](https://github.com/JularDepick/dsh-system-monitor-plugin/releases)
 [![Copyright](https://img.shields.io/badge/Copyright-JularDepick-0066AA)](./COPYRIGHT)
 [![License](https://img.shields.io/badge/License-Apache--2.0-blue)](./LICENSE)
 
@@ -31,11 +31,11 @@
 
 ## 安装
 
-本版本同时适配 dsh 0.2.2-rc.1 至 0.3.0-rc.1(区间 `>=0.2.2-rc.1 <0.2.3-rc.0 || >=0.3.0-rc.1 <0.3.1-rc.0`): dsh 自 0.2.1-rc.1 起在 manifest 声明了 `engines.dsh` 时由该范围单独决定(此时 peer 不参与判定),0.2.0-rc.2 只校验 dsh 前缀 `peerDependencies`;本插件两处声明同一组受支持版本,落在该区间外的 dsh 版本在安装与启动时都会被拒绝;早于 0.2.0-rc.2 的 dsh 没有兼容性拦截,不在支持范围;已逐个核对的是 0.2.2-rc.1 至 0.2.2-rc.5 与 0.3.0-rc.1,两段区间的后续修订版与正式版按同一份接口纳入(0.3.0-rc.1 一侧为发布包接口与源码核对,尚未实机验证);各段上限取下一个 minor 的 rc.0,该系列的 alpha 版同样落在区间内,本插件不对其作兼容性保证;低于 0.2.2 的 dsh 版本(含 0.2.1 系列)已移出支持范围,不再随本插件更新
+本版本同时适配 dsh 0.2.2-rc.1 至 0.3.0-rc.2(区间 `>=0.2.2-rc.1 <0.2.3-rc.0 || >=0.3.0-rc.1 <0.3.1-rc.0`): dsh 自 0.2.1-rc.1 起在 manifest 声明了 `engines.dsh` 时由该范围单独决定(此时 peer 不参与判定),0.2.0-rc.2 只校验 dsh 前缀 `peerDependencies`;本插件两处声明同一组受支持版本,落在该区间外的 dsh 版本在安装与启动时都会被拒绝;早于 0.2.0-rc.2 的 dsh 没有兼容性拦截,不在支持范围;已逐个核对的是 0.2.2-rc.1 至 0.2.2-rc.5 与 0.3.0-rc.1,0.3.0-rc.2,两段区间的后续修订版与正式版按同一份接口纳入(0.3.0-rc.1 一侧已在实机上验证,0.3.0-rc.2 一侧为发布包与源码的静态核对,尚未实机验证);各段上限取下一个 minor 的 rc.0,该系列的 alpha 版同样落在区间内,本插件不对其作兼容性保证;低于 0.2.2 的 dsh 版本(含 0.2.1 系列)已移出支持范围,不再随本插件更新
 
 本插件适用于 dsh 的 `web` 与 `desktop` 两个 profile,两者用同一份插件包安装;差异只在界面宿主环境(Web UI 会话区域标签页 / 桌面端同一槽位),采集机制与面板行为一致;`web` profile 已实机验证,`desktop` 复用同一份插件包但未逐项实测
 
-运行要求: Node.js 20 及以上(见 `package.json` 的 `engines.node`);从源码构建或从源码安装时,构建链要求 Node.js 22.18 及以上或 24.11 及以上(构建工具 tsdown 的 engines 要求),仅安装并使用发布包时 20 即可
+运行要求: Node.js 20 及以上(见 `package.json` 的 `engines.node`);从源码构建或从源码安装时,构建链要求 Node.js 22.18 至 22.x,或 24.11 及以上(构建工具 tsdown 的 engines 要求),仅安装并使用发布包时 20 即可
 
 支持的操作系统: Windows,Linux(含 WSL)与 macOS,其余类 Unix 平台(各 BSD,Solaris,AIX)复用 macOS 的 ps 采集链;Windows 与 Linux(含 WSL)已实机验证;macOS 与其余平台复用同一套解析规则,未做逐平台验证保证
 
@@ -50,7 +50,7 @@ dsh plugin --profile <name> add dsh-system-monitor-plugin
 使用 tarball 分发时:
 
 ```sh
-dsh plugin --profile <name> add ./dsh-system-monitor-plugin-0.4.0.tgz
+dsh plugin --profile <name> add ./dsh-system-monitor-plugin-0.4.1.tgz
 ```
 
 

@@ -20,7 +20,7 @@ export type LaneColorStrategy = (typeof LANE_COLOR_STRATEGIES)[number]
 
 /** 取色结果:成员颜色序列、可能已增长的池、下一次取中间色的候选起点 */
 export interface LaneColorPlan {
-  /** 依次分配给普通成员的颜色(长度等于请求的成员数) */
+  /** 依次分配给普通成员的颜色(长度等于请求的成员数;请求数超过上界时按上界截断,调用方按取模复用) */
   colors: string[]
   /** 取色后的池(策略为 midpoint 时可能已插入新色;cycle 时原样返回) */
   pool: string[]
@@ -94,6 +94,24 @@ export function midpointCandidates(pool: readonly string[]): string[] {
 }
 
 /**
+ * 取一个当前不在池内的新色: 依次尝试各相邻对的多个插值比例, 命中即返回, 全被占用时返回 null。
+ * 只对池尾与池首这一对插值会让新增色成为新池尾, 池尾逐步逼近池首,
+ * 候选空间被自己耗尽, 表现为颜色到二三十项后加色按钮点击无反应。
+ */
+export function nextLaneColor(pool: readonly string[]): string | null {
+  if (pool.length === 0) return null
+  const ratios = [0.5, 0.25, 0.75, 0.125, 0.375, 0.625, 0.875]
+  // 比例在外、相邻对在内:先取各对的中点,再逐档加密,新增色分散到池内各处而不挤在池首那一对
+  for (const ratio of ratios) {
+    for (let index = 0; index < pool.length; index += 1) {
+      const color = mixLaneColors(pool[index], pool[(index + 1) % pool.length], ratio)
+      if (!pool.includes(color)) return color
+    }
+  }
+  return null
+}
+
+/**
  * 选择预备色:
  * 池内成员直接取对应位置的颜色;池外成员按策略处理。
  * `midpoint` 在池外逐次取中间色追加到池尾(被占用则轮询下一个候选),
@@ -112,9 +130,12 @@ export function planLaneColors(
   // 池不足 2 色时按默认池补足:midpoint 需要至少一对相邻色,单色池的候选恒为空
   const next = normalizeLaneColorPool(pool, DEFAULT_LANE_COLOR_POOL, 2)
   let start = Number.isFinite(cursor) && cursor >= 0 ? Math.floor(cursor) : 0
-  if (next.length === 0) return { colors: new Array(Math.max(0, count)).fill('#94a3b8'), pool: [], cursor: 0 }
-  // count 收敛到安全整数: Infinity 会让下面的循环永不结束,超大值也会无界拉长数组
-  const wanted = Number.isSafeInteger(count) && count > 0 ? count : Number.isFinite(count) ? Math.min(Math.max(0, Math.floor(count)), MAX_LANE_COLOR_POOL_SIZE * 64) : 0
+  if (next.length === 0) {
+    const blank = Number.isFinite(count) ? Math.min(Math.max(0, Math.floor(count)), MAX_LANE_COLOR_POOL_SIZE * 64) : 0
+    return { colors: new Array(blank).fill('#94a3b8'), pool: [], cursor: 0 }
+  }
+  // count 一律收敛到有界整数: Infinity 会让循环永不结束,安全整数的大值同样会无界拉长数组
+  const wanted = Number.isFinite(count) ? Math.min(Math.max(0, Math.floor(count)), MAX_LANE_COLOR_POOL_SIZE * 64) : 0
   for (let index = 0; index < wanted; index += 1) {
     if (index < next.length) {
       colors.push(next[index])
