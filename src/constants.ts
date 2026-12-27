@@ -13,7 +13,7 @@ export const PLUGIN_NAME = 'dsh-system-monitor-plugin'
  * 插件版本号(面板页脚展示)。
  * 必须与 package.json 的 version 同步,迭代版本号时一并更新(见 version.index.md)。
  */
-export const PLUGIN_VERSION = '0.4.1'
+export const PLUGIN_VERSION = '0.4.2'
 
 /** 资源采集轮询间隔默认值(毫秒) */
 export const DEFAULT_POLL_INTERVAL = 1000
@@ -127,18 +127,8 @@ export const CLK_TCK_MIN = 1
 /** 时钟节拍可信上限(超出即视为探测异常) */
 export const CLK_TCK_MAX = 10000
 
-/** 两种探测法的相对偏差上限(超出则采信由 /proc 推算的值) */
+/** 两种探测法的相对偏差上限(只用于诊断记录,不用于采信推算值) */
 export const CLK_TCK_PROBE_TOLERANCE = 0.05
-
-/**
- * 采信推算值前要求的量级自洽区间(推算值除以标准接口值)。
- * 系统休眠期(CLOCK_BOOTTIME 含休眠,而 cpuN 行累计节拍不增长)与 CPU 热插拔
- * 都能把推算值压低数倍,此时推算不可信,须退回标准接口值,不得写盘长期沿用。
- */
-export const CLK_TCK_PROBE_MISMATCH_RATIO_MIN = 0.5
-
-/** 量级自洽区间上限(见 CLK_TCK_PROBE_MISMATCH_RATIO_MIN) */
-export const CLK_TCK_PROBE_MISMATCH_RATIO_MAX = 2
 
 /** 推算探测所需的最小开机时长(秒;过短则误差大,跳过推算) */
 export const CLK_TCK_PROBE_MIN_UPTIME_SECONDS = 60
@@ -155,9 +145,10 @@ export const CLK_TCK_PROBE_TIMEOUT_MS = 2000
  * 缓存一经写入会被长期复用,故推算口径或缓存结构变化时必须递增该值,
  * 让旧缓存自动失效并重新探测(避免把历史错误值一直沿用下去);
  * 第 3 版起把单次诊断字段改为探测历史数组;
- * 第 4 版起剔除 guest 与 guest_nice 字段(它们已计入 user 与 nice)并给推算值加量级自洽校验。
+ * 第 4 版起剔除 guest 与 guest_nice 字段(它们已计入 user 与 nice)并给推算值加量级自洽校验;
+ * 第 5 版起只采信标准接口值,作废可能由休眠污染推算写入的旧缓存。
  */
-export const CLK_TCK_CACHE_VERSION = 4
+export const CLK_TCK_CACHE_VERSION = 5
 
 /** 状态文件中保留的探测历史条数上限(旧值在前,超出按先入先出丢弃) */
 export const CLK_TCK_PROBE_HISTORY_MAX = 10

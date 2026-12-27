@@ -85,31 +85,37 @@ function readSessionInfos(ctx: Context): SessionInfo[] {
   const sessions = ctx.get('sessions') as unknown as SessionsFace | undefined
   if (!sessions) return []
   const titles = ctx.get('sessionTitle') as unknown as SessionTitleFace | undefined
-  return sessions.list().map((session) => {
+  const infos: SessionInfo[] = []
+  for (const session of sessions.list()) {
     /*
-     * 单个会话的标题读取失败(例如会话在 list 与 get 之间被销毁)只丢该会话的显示名,
-     * 不得让整轮归属一起落空
+     * 按条目容错:单个会话的标题或头部字段读取失败(例如会话在 list 与 get 之间被销毁,
+     * 或某条目的头部形状异常)只跳过该条目,不得让整轮归属一起落空
      */
-    let title: string | undefined
     try {
-      title = titles?.get(session)?.title
+      let title: string | undefined
+      try {
+        title = titles?.get(session)?.title
+      } catch {
+        title = undefined
+      }
+      const cwd = session.header.cwd
+      const label = title !== undefined && title.length > 0
+        ? title
+        : cwd !== undefined && cwd.length > 0
+          ? basename(cwd)
+          : session.header.id
+      const parentSession = session.header.parentSession
+      infos.push({
+        sessionId: session.header.id,
+        label,
+        ...(session.header.origin === 'subagent' ? { subagent: true } : {}),
+        ...(parentSession === undefined || parentSession.length === 0 ? {} : { parentSession }),
+      })
     } catch {
-      title = undefined
+      continue
     }
-    const cwd = session.header.cwd
-    const label = title !== undefined && title.length > 0
-      ? title
-      : cwd !== undefined && cwd.length > 0
-        ? basename(cwd)
-        : session.header.id
-    const parentSession = session.header.parentSession
-    return {
-      sessionId: session.header.id,
-      label,
-      ...(session.header.origin === 'subagent' ? { subagent: true } : {}),
-      ...(parentSession === undefined || parentSession.length === 0 ? {} : { parentSession }),
-    }
-  })
+  }
+  return infos
 }
 
 /** 读取终端 pid 与会话的映射(服务缺失或异常时返回空表) */

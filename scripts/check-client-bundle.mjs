@@ -16,8 +16,8 @@ import { createContext, runInContext } from 'node:vm'
 
 /**
  * 客户端产物允许 require 的模块(与 tsdown 的外部化清单保持一致)。
- * 两代宿主的解析口径不同(0.2.2 的静态表 / 0.3 起的模块图与 provides),
- * 但这三个裸说明符在两者里都能解析到同一个客户端面,故清单同值
+ * 受支持宿主(dsh 0.3.0-rc.1 起)使用模块图与 provides 解析,
+ * 三个裸说明符都解析到同一个客户端面,故清单同值
  */
 const PLATFORM_MODULES = ['react', 'react/jsx-runtime', '@deepseek-ai/dsh-client-ui-primitives']
 

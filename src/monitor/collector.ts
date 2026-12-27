@@ -12,12 +12,12 @@
 
 import { execFile } from 'node:child_process'
 import { readFileSync, readdirSync } from 'node:fs'
-import { cpus, freemem, totalmem } from 'node:os'
+import { availableParallelism, cpus, freemem, totalmem } from 'node:os'
 import { join } from 'node:path'
 import { INSTANCE_TOKEN_TOLERANCE_MS, LINUX_CLK_TCK, MAX_REPORTED_HANDLES, QUERY_TIMEOUT_MS, REPORTED_HANDLE_GRACE_ROUNDS } from '../constants'
 import type { MonitorSnapshot, ProcessHandle, ProcessOwner, ProcessRecord, ResourceSample } from './types'
 
-import { readCgroupLimits } from './cgroup'
+import { readCgroupLimits, type CgroupLimits } from './cgroup'
 import { resolveClkTck } from './clock-ticks'
 
 /** 系统进程查询器接口(便于注入假实现测试) */
@@ -80,7 +80,7 @@ function dropSampler(records: ProcessRecord[], samplerPid: number | undefined): 
  * 系统回收 pid 后会分配给新进程,仅按 pid 记账会把上一进程的累计 CPU 时间
  * 当成新进程的基准,从而出现负差被截零或首个窗口的虚假占用。
  *
- * 键里的令牌取平台的 `instanceToken`(Linux 启动节拍数, Windows 创建时刻原文),
+ * 键里的令牌取平台的 `instanceToken`(Linux 启动节拍数, Windows 规范化启动毫秒),
  * 必须是逐轮不变的量;没有该字段时退回 `startTimeMs`,而采集器会为这类平台
  * (macOS 与其余类 Unix)另存首轮观测值,避免推算值抖动让基准每轮失配。
  */
@@ -91,13 +91,19 @@ export function baselineKey(record: ProcessRecord): string {
 
 /**
  * 解析平台给出的进程创建时刻(导出以便纯函数测试)。
- * 兼容三种形态:已是毫秒数;PowerShell 5.1 的 `\/Date(毫秒)\/`(可带时区偏移);
+ * 兼容四种形态:已是毫秒数;PowerShell 5.1 的 `\/Date(毫秒)\/`(可带时区偏移);
+ * PowerShell 5.1 ConvertTo-Json 对 DateTime 生成的 `{ value, DateTime }` 对象;
  * PowerShell 7 的 ISO 8601 文本。缺失或不可解析时返回 undefined。
  */
 export function parseCimDate(value: unknown): number | undefined {
-  if (typeof value === 'number') return Number.isFinite(value) && value > 0 ? value : undefined
-  if (typeof value !== 'string') return undefined
-  const trimmed = value.trim()
+  let raw: unknown = value
+  if (typeof raw === 'object' && raw !== null) {
+    const wrapped = raw as { value?: unknown; Value?: unknown; DateTime?: unknown }
+    raw = wrapped.value ?? wrapped.Value ?? wrapped.DateTime
+  }
+  if (typeof raw === 'number') return Number.isFinite(raw) && raw > 0 ? raw : undefined
+  if (typeof raw !== 'string') return undefined
+  const trimmed = raw.trim()
   if (trimmed.length === 0) return undefined
   // PowerShell 5.1 的 ConvertTo-Json 会把 DateTime 写成 JSON 转义后的 `\/Date(毫秒)\/`
   const wrapped = /^\\?\/?Date\((-?\d+)(?:[+-]\d{4})?\)\\?\/?$/.exec(trimmed)
@@ -131,8 +137,8 @@ export function parseRecords(text: string): ProcessRecord[] {
       }
       const startTimeMs = parseCimDate(item.CreationDate)
       if (startTimeMs === undefined) return record
-      const rawCreation = typeof item.CreationDate === 'string' ? item.CreationDate : String(startTimeMs)
-      return { ...record, startTimeMs, instanceToken: rawCreation }
+      // 令牌统一为规范化启动毫秒,使 CIM 与 Get-Process 对同一进程得到同一实例标识
+      return { ...record, startTimeMs, instanceToken: String(startTimeMs) }
     })
 }
 
@@ -408,7 +414,11 @@ export function parsePsRecords(
       const value = fields[index]
       if (field === 'ppid') {
         const parsed = Number(value)
-        parentPid = Number.isInteger(parsed) && parsed > 0 ? parsed : null
+        if (Number.isInteger(parsed) && parsed > 0) parentPid = parsed
+        else {
+          parentPid = null
+          if (!/^\d+$/.test(value)) unreadableField = true
+        }
       } else if (field === 'time') {
         if (PS_TIME_PATTERN.test(value)) cpuSeconds = parseCpuSeconds(value)
         else {
@@ -419,6 +429,7 @@ export function parsePsRecords(
         // ps 只给已运行时长,故启动时刻由采样时刻反推(解析不了时不猜值)
         const elapsed = parseElapsedSeconds(value)
         if (elapsed !== null) startTimeMs = nowMs - elapsed * 1000
+        else unreadableField = true
       } else if (field === 'rss') {
         const kb = Number(value)
         if (Number.isFinite(kb) && kb > 0) workingSetBytes = kb * 1024
@@ -557,48 +568,55 @@ function availableMemoryBytes(): number {
   return freemem()
 }
 
+/** 解析 Linux Cpus_allowed_list(如 0-3,8,10-11)为可用逻辑处理器数;非法时返回 null */
+export function parseCpuListCount(text: string): number | null {
+  const trimmed = text.trim()
+  if (trimmed.length === 0) return null
+  let count = 0
+  for (const part of trimmed.split(',')) {
+    const match = /^(\d+)(?:-(\d+))?$/.exec(part)
+    if (match === null) return null
+    const start = Number(match[1])
+    const end = match[2] === undefined ? start : Number(match[2])
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || end < start) return null
+    count += end - start + 1
+  }
+  return count > 0 ? count : null
+}
+
+/**
+ * 当前进程可用的逻辑处理器数:Linux 读 Cpus_allowed_list(反映 cpuset/affinity,不被 cgroup CPU 配额向下取整);
+ * 其它平台用 availableParallelism;读取失败时 Linux 回退在线逻辑处理器数。
+ */
+function availableCpuCount(): number {
+  if (process.platform === 'linux') {
+    try {
+      const status = readFileSync('/proc/self/status', 'utf8')
+      const match = /^Cpus_allowed_list:\s*(\S+)/m.exec(status)
+      const count = match === null ? null : parseCpuListCount(match[1])
+      if (count !== null) return Math.max(1, count)
+    } catch {
+      // /proc/self/status 不可读:回退在线逻辑处理器数
+    }
+    return Math.max(1, cpus().length)
+  }
+  return Math.max(1, availableParallelism())
+}
+
 /** 进程资源采集器 */
 export class ProcessCollector {
-  /** 逻辑处理器数量(至少按 1 计,避免空列表导致 CPU 百分比成为非数) */
-  private readonly cpuCount = Math.max(1, cpus().length)
+  /** 可用逻辑处理器数量(受 affinity/cpuset 限制,但不被 cgroup CPU 配额向下取整,至少按 1 计) */
+  private readonly cpuCount = availableCpuCount()
   /** 系统物理内存总量(字节) */
   private readonly totalMemoryBytes = totalmem()
-  /**
-   * 运行环境自身的 cgroup 配额(容器内才有值;只读本环境可见的配额,不穿透宿主机)。
-   * 读不到即为非容器环境,后续回退到可见总量。
-   */
-  private readonly limits = readCgroupLimits()
-  /**
-   * CPU 百分比分母:有配额按配额核数,否则按可见逻辑处理器数。
-   * 配额核数可以是小数(如 0.5 核),故不能对配额取下限 1 —— 那会把小数配额的占用率按整核摊薄一半;
-   * 只有回退到可见核数时才补一个下限,避免除零。
-   */
-  /**
-   * 生效的 CPU 配额核数:配额不小于可见核数属无效上限(与内存维度同一口径),
-   * 按它作分母会把整机百分比整体摊薄,故只在严格小于可见核数时采信。
-   */
-  private readonly cpuQuotaCores =
-    // 正数才采信: 0 或负数会变成无穷大或负数的分母
-    this.limits.cpuQuotaCores !== null &&
-    this.limits.cpuQuotaCores > 0 &&
-    this.limits.cpuQuotaCores < this.cpuCount
-      ? this.limits.cpuQuotaCores
-      : null
-  private readonly cpuDenominator = this.cpuQuotaCores ?? Math.max(1, this.cpuCount)
-  /**
-   * 内存百分比分母:配额小于可见物理内存时按配额,否则按可见物理内存总量。
-   * 与 advance 里判定「配额是否生效」用同一条件 —— 否则配额大于可见总量时分母被放大,
-   * 「其他应用」按相减得出的内存会顶到近 100%,并超过物理内存总量。
-   */
-  /**
-   * 生效的内存配额:配额不小于可见物理内存属无效上限,此时上报 null,
-   * 使面板展示的「容器配额」与百分比分母是同一个数(CPU 侧同一口径)。
-   */
-  private readonly memoryQuotaBytes =
-    this.limits.memoryLimitBytes !== null && this.limits.memoryLimitBytes < this.totalMemoryBytes
-      ? this.limits.memoryLimitBytes
-      : null
-  private readonly memoryDenominator = this.memoryQuotaBytes ?? this.totalMemoryBytes
+  /** 生效的 CPU 配额核数(小于可用核数时才生效;每轮刷新) */
+  private cpuQuotaCores: number | null = null
+  /** CPU 百分比分母:有配额按配额核数,否则按可用逻辑处理器数 */
+  private cpuDenominator = this.cpuCount
+  /** 生效的内存配额(小于可见物理内存时才生效;每轮刷新) */
+  private memoryQuotaBytes: number | null = null
+  /** 内存百分比分母:有配额按配额,否则按可见物理内存总量 */
+  private memoryDenominator = this.totalMemoryBytes
   /** Agent 汇报句柄(按 pid 合并) */
   private readonly reported = new Map<number, ProcessHandle>()
   /** 汇报句柄绑定的实例令牌(pid → 令牌;令牌变化即作废该句柄,避免 pid 复用后沿用旧名称) */
@@ -638,6 +656,27 @@ export class ProcessCollector {
   /** 平台显示名(首次采样时解析一次并缓存;Linux 上要读 /etc/os-release,不必每轮读) */
   private platformLabel: string | null = null
 
+  /**
+   * 刷新运行环境自身的 cgroup 配额:运行期调额后下一轮采样即生效。
+   * 只读本环境可见的配额,不穿透宿主机;读取失败保留上一轮值。
+   */
+  private refreshQuotas(): void {
+    try {
+      const limits = this.readQuotaLimits()
+      // CPU 配额正数且不大于可用核数时生效(等于可用核数也如实展示配额);超过可用核数属无效上限
+      this.cpuQuotaCores = limits.cpuQuotaCores !== null && limits.cpuQuotaCores > 0 && limits.cpuQuotaCores <= this.cpuCount
+        ? limits.cpuQuotaCores
+        : null
+      this.cpuDenominator = this.cpuQuotaCores ?? this.cpuCount
+      this.memoryQuotaBytes = limits.memoryLimitBytes !== null && limits.memoryLimitBytes < this.totalMemoryBytes
+        ? limits.memoryLimitBytes
+        : null
+      this.memoryDenominator = this.memoryQuotaBytes ?? this.totalMemoryBytes
+    } catch {
+      // 配额读取异常沿用上一轮值,不中断采集
+    }
+  }
+
   /** 构造采集器 */
   constructor(
     /** 采集轮询间隔(毫秒) */
@@ -658,7 +697,11 @@ export class ProcessCollector {
     ) => Map<number, ProcessOwner> = () => new Map(),
     /** 汇报句柄归属同步:句柄并入监控集合时把其会话标注告知归属解析器 */
     private readonly onReported: (handle: ProcessHandle) => void = () => {},
-  ) {}
+    /** cgroup 配额读取器(测试可注入;默认读取真实 /proc/self/cgroup 与 /sys/fs/cgroup) */
+    private readonly readQuotaLimits: () => CgroupLimits = readCgroupLimits,
+  ) {
+    this.refreshQuotas()
+  }
 
   /**
    * 执行一轮采集,失败不影响既有快照。
@@ -699,14 +742,14 @@ export class ProcessCollector {
       const startMs = record.startTimeMs
       /*
        * 容差匹配只用于吸收跨源序列化差异与推算抖动;
-       * 若本轮拿到原生令牌且与缓存令牌不同,那是明确的新实例(pid 已被复用),
-       * 此时沿用旧令牌会让锚点与归属缓存一起漏作废
+       * 若本轮拿到原生令牌或规范化时间令牌且与缓存令牌不同,那是明确的新实例(pid 已被复用),
+       * 此时沿用旧令牌会让锚点与归属缓存一起漏作废,必须立即换键
        */
       const tokenChanged = record.instanceToken !== undefined && cached !== undefined && cached.token !== record.instanceToken
       if (cached !== undefined && !tokenChanged && Math.abs(cached.baseMs - startMs) <= INSTANCE_TOKEN_TOLERANCE_MS) {
         return `${record.pid}@${cached.token}`
       }
-      // 令牌优先取平台原文(Linux 启动节拍, Windows 创建时刻),缺失时用启动时刻毫秒
+      // 令牌优先取平台原生值(Linux 启动节拍, Windows 规范化启动毫秒),缺失时用启动时刻毫秒
       const token = record.instanceToken ?? String(startMs)
       this.instanceTokens.set(record.pid, { token, baseMs: startMs })
       return `${record.pid}@${token}`
@@ -725,6 +768,7 @@ export class ProcessCollector {
    * @param startedAt 本轮查询的发起时刻(单调时钟),缺省取调用时刻
    */
   advance(records: ProcessRecord[], startedAt?: bigint): MonitorSnapshot {
+    this.refreshQuotas()
     const byPid = new Map<number, ProcessRecord>()
     for (const record of records) byPid.set(record.pid, record)
 

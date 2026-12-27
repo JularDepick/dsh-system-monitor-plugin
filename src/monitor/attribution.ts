@@ -192,6 +192,9 @@ export class OwnerResolver {
      */
     if (sessionId === undefined || sessionId.length === 0) return
     this.reported.set(pid, sessionId)
+    // 新汇报可能对应 pid 复用后的新实例:清掉旧实例的缓存绑定,下轮按当前令牌重新绑定并保留本次显式归属
+    this.cacheInstances.delete(pid)
+    this.cached.delete(pid)
   }
 
   /**

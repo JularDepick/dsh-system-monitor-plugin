@@ -81,25 +81,88 @@ function readFirstText(files: readonly string[]): string | null {
   return null
 }
 
+/** 当前进程的 cgroup 层级与路径(取自 /proc/self/cgroup;不可读时为 null) */
+interface CgroupMembership {
+  /** v2 统一层级的相对路径(空串表示命名空间根) */
+  v2: string
+  /** v1 cpu 控制器的相对路径(缺失时为空串) */
+  cpu: string
+  /** v1 memory 控制器的相对路径(缺失时为空串) */
+  memory: string
+}
+
+/** 只接受相对路径中的普通路径段,避免异常输入把读取位置带出挂载根 */
+function safeRelativeCgroupPath(raw: string): string {
+  return raw.split('/').filter((part) => part.length > 0 && part !== '.' && part !== '..').join('/')
+}
+
+/** 解析 /proc/self/cgroup(导出以便纯函数测试);无法读取时返回 null */
+export function parseCgroupMembership(text: string): CgroupMembership | null {
+  let found = false
+  const membership: CgroupMembership = { v2: '', cpu: '', memory: '' }
+  for (const line of text.split('\n')) {
+    const match = /^(\d+):([^:]*):(.*)$/.exec(line.trim())
+    if (match === null) continue
+    const [, id, controllers, rawPath] = match
+    const path = safeRelativeCgroupPath(rawPath)
+    if (id === '0' && controllers === '') {
+      membership.v2 = path
+      found = true
+      continue
+    }
+    const names = controllers.split(',')
+    if (names.includes('cpu')) { membership.cpu = path; found = true }
+    if (names.includes('memory')) { membership.memory = path; found = true }
+  }
+  return found ? membership : null
+}
+
+function uniqueDirs(dirs: readonly string[]): string[] {
+  return [...new Set(dirs)]
+}
+
 /**
- * 读取运行环境自身的 cgroup 配额:优先统一层级(v2),其次 v1 根路径。
- * 容器内 `/sys/fs/cgroup` 即该容器的 cgroup 根,故无需解析 `/proc/self/cgroup`;
+ * 读取运行环境自身的 cgroup 配额:优先统一层级(v2),其次 v1。
+ * 先按 /proc/self/cgroup 定位当前进程所属的层级路径,再回退挂载根;
+ * 这样既能覆盖容器命名空间私有根,也能覆盖 systemd 服务或 host cgroupns 中的子路径配额。
  * 非 Linux 平台直接返回空配额。
  */
-export function readCgroupLimits(root = '/sys/fs/cgroup'): CgroupLimits {
+export function readCgroupLimits(root = '/sys/fs/cgroup', procSelfCgroup = '/proc/self/cgroup'): CgroupLimits {
   if (process.platform !== 'linux') return { cpuQuotaCores: null, memoryLimitBytes: null }
-  const cpuMax = readText(join(root, 'cpu.max'))
-  const cpuQuotaCores =
-    cpuMax !== null
-      ? parseCpuMax(cpuMax)
-      : parseCpuCfsQuota(
-          readFirstText([join(root, 'cpu,cpuacct', 'cpu.cfs_quota_us'), join(root, 'cpu', 'cpu.cfs_quota_us')]) ?? '',
-          readFirstText([join(root, 'cpu,cpuacct', 'cpu.cfs_period_us'), join(root, 'cpu', 'cpu.cfs_period_us')]) ?? '',
-        )
-  const memoryMax = readText(join(root, 'memory.max'))
-  const memoryLimitBytes =
-    memoryMax !== null
-      ? parseMemoryMax(memoryMax)
-      : parseMemoryLimit(readText(join(root, 'memory', 'memory.limit_in_bytes')) ?? '')
+  const membership = parseCgroupMembership(readText(procSelfCgroup) ?? '')
+  const v2Dirs = uniqueDirs([...(membership === null ? [] : [join(root, membership.v2)]), root])
+  let cpuQuotaCores: number | null = null
+  let memoryLimitBytes: number | null = null
+  for (const dir of v2Dirs) {
+    if (cpuQuotaCores === null) {
+      const text = readText(join(dir, 'cpu.max'))
+      if (text !== null) cpuQuotaCores = parseCpuMax(text)
+    }
+    if (memoryLimitBytes === null) {
+      const text = readText(join(dir, 'memory.max'))
+      if (text !== null) memoryLimitBytes = parseMemoryMax(text)
+    }
+  }
+  if (cpuQuotaCores === null) {
+    const bases = [join(root, 'cpu,cpuacct'), join(root, 'cpu')]
+    const dirs = uniqueDirs(bases.flatMap((base) => membership === null ? [base] : [join(base, membership.cpu), base]))
+    for (const dir of dirs) {
+      const quota = readFirstText([join(dir, 'cpu.cfs_quota_us')])
+      const period = readFirstText([join(dir, 'cpu.cfs_period_us')])
+      if (quota === null || period === null) continue
+      const parsed = parseCpuCfsQuota(quota, period)
+      if (parsed !== null) { cpuQuotaCores = parsed; break }
+    }
+  }
+  if (memoryLimitBytes === null) {
+    const base = join(root, 'memory')
+    const dirs = uniqueDirs(membership === null ? [base] : [join(base, membership.memory), base])
+    for (const dir of dirs) {
+      const text = readText(join(dir, 'memory.limit_in_bytes'))
+      if (text === null) continue
+      const parsed = parseMemoryLimit(text)
+      if (parsed !== null) { memoryLimitBytes = parsed; break }
+    }
+  }
   return { cpuQuotaCores, memoryLimitBytes }
 }

@@ -2,7 +2,7 @@
  * 监控模块数据类型
  *
  * 定义进程句柄、资源样本、原始进程记录、面板快照与汇报回执的规范结构,
- * 结构与格式遵循 docs/v0.1.0-进程汇报机制与规范.md。
+ * 结构与字段由本文件统一定义。
  * 作者:JularDepick
  */
 
@@ -84,7 +84,7 @@ export interface ProcessRecord {
    */
   startTimeMs?: number
   /**
-   * 进程实例令牌(平台给出的稳定标识:Linux 取 `stat` 的启动节拍数, Windows 取创建时刻原文)。
+   * 进程实例令牌(平台给出的稳定标识:Linux 取 `stat` 的启动节拍数, Windows 取规范化后的启动毫秒字符串)。
    * 与 startTimeMs 的分工: 该值必须是平台权威且逐轮不变的量, 不能由本地时间推算 ——
    * 推算值逐轮抖动会让 CPU 差分基准失配, CPU 因此恒为 0。
    */
@@ -136,11 +136,11 @@ export interface MonitorSnapshot {
   sampledAt: number
   /** 采集轮询间隔(毫秒) */
   pollInterval: number
-  /** 逻辑处理器数量 */
+  /** 当前进程可用的逻辑处理器数量(受 affinity/cpuset 限制,即可用并行度) */
   cpuCount: number
   /** 系统物理内存总量(字节) */
   totalMemoryBytes: number
-  /** 运行环境自身的 CPU 配额核数(可为小数;非容器环境为 null,此时百分比按可见核数) */
+  /** 运行环境自身的 CPU 配额核数(可为小数;无有效配额为 null,此时百分比按可用核数) */
   cpuQuotaCores: number | null
   /** 运行环境自身的内存配额(字节;非容器环境为 null,此时百分比按可见内存总量) */
   memoryLimitBytes: number | null

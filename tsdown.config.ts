@@ -3,7 +3,7 @@
  *
  * 两份配置:服务端 bundle(ESM + 类型)与客户端 bundle
  * (CJS 包装为 window.__ModuleLoader__.load,产物 dist/client.js)。
- * 构建产物输出到 dist/;pack tarball 由 postpack 归位到 release/。
+ * 构建产物输出到 dist/;pack tarball 由 postpack 归位到 release/,并同步刷新 release 下的 latest 别名。
  * 客户端构建链约定遵循 docs/dsh-web-tab-experience.md。
  * 作者:JularDepick
  */
@@ -15,12 +15,11 @@ import { defineConfig } from 'tsdown'
  * 只列产物真正 value-import 的包:当前只有 react, react/jsx-runtime
  * 与 @deepseek-ai/dsh-client-ui-primitives 三个 require,多列未引用的包
  * 不会改变产物,却会让清单与规范(只列真实 value-import)不一致。
- * 三个 require 的解析方式在两代宿主里都成立,故同一份客户端产物可用:
- *   0.2.2 及更早:宿主前端冻结一份十一项静态模块表(react 系列与 primitives 都在表内);
- *   0.3.0-rc.1 起:静态表收窄为 cordis, zod, @deepseek-ai/dsh-client-store 三项,
- *     react 系列由 immediately 行 @deepseek-ai/dsh-client-ui-react 以 provides 提供,
- *     primitives 本身是一条包行(行名即包名),故裸包名 require 仍解析到它的客户端面;
- *     primitives 属于基线之外的行,已按清单字段 dsh.client.external 声明,宿主据此排定到达顺序
+ * 受支持宿主(dsh 0.3.0-rc.1 起)的解析方式:
+ *   静态表为 cordis, zod, @deepseek-ai/dsh-client-store 三项,
+ *   react 系列由 immediately 行 @deepseek-ai/dsh-client-ui-react 以 provides 提供,
+ *   primitives 本身是一条包行(行名即包名),裸包名 require 解析到它的客户端面;
+ *   primitives 属于基线之外的行,已按清单字段 dsh.client.external 声明,宿主据此排定到达顺序
  */
 const PLATFORM_EXTERNALS = [
   'react',

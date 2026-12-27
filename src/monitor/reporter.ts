@@ -3,7 +3,7 @@
  *
  * 提供工具给 Agent 主动汇报插件无法自主识别的进程句柄
  * (如 subagent 进程):校验、去重并并入采样集合,
- * 回执格式遵循 docs/v0.1.0-进程汇报机制与规范.md。
+ * 回执结构见 ReportReceipt 类型定义。
  * 作者:JularDepick
  */
 
@@ -53,24 +53,13 @@ export function registerReporter(ctx: Context, collector: ProcessCollector): voi
       handles: {
         type: 'array',
         required: true,
-        description: '进程句柄列表',
-        items: {
-          type: 'object',
-          /*
-           * 字段一律声明为无约束 JSON:框架会先用本 schema 校验入参,
-           * 声明成 number/string 时一个句柄的类型偏差就让整批 INVALID_ARGS,
-           * 逐条校验的 rejected 回执与同批合法句柄一起丢失;
-           * 类型与取值判定由 validateHandle 承担,多余字段忽略(additionalProperties 放开)
-           */
-          properties: {
-            /* pid 在 schema 上也不设 required:缺失时由 validateHandle 逐条拒绝,否则框架前置校验会让整批 INVALID_ARGS */
-            pid: { type: 'json', description: '进程标识(正整数,不超过 2147483647)' },
-            name: { type: 'json', description: '进程可读名称(字符串)' },
-            parentPid: { type: 'json', description: '父进程标识(可选;正整数,不超过 2147483647,且不得与进程标识相同)' },
-            sessionId: { type: 'json', description: '所属会话标识(非空字符串,缺省取发起本次调用的会话)' },
-          },
-          additionalProperties: true,
-        },
+        description: `进程句柄列表;每项为对象,pid 必填(正整数,不超过 ${PID_MAX}),name 可选(非空字符串,最多 ${MAX_HANDLE_NAME_LENGTH} 个字符),parentPid 可选(正整数,不超过 ${PID_MAX},不得与 pid 相同),sessionId 可选(非空字符串,最多 ${MAX_HANDLE_SESSION_ID_LENGTH} 个字符,缺省取发起本次调用的会话);非法项逐条记入回执 rejected,同一 pid 的重复项合并为一条(重复非法项只记一条拒绝原因),单次最多纳入 ${MAX_REPORTED_HANDLES} 条,超出部分在回执文案中给出真实条数`,
+        /*
+         * 数组元素本身也声明为无约束 JSON:声明成 object 时一个 null/字符串/数字元素
+         * 会让框架的前置校验整批报 INVALID_ARGS,逐条 rejected 与同批合法句柄一起丢失;
+         * 类型与取值判定全部交给 validateHandle,多余字段忽略
+         */
+        items: { type: 'json', description: '进程句柄对象(字段不合法或不是对象的项逐条拒绝)' },
       },
     },
     output: {

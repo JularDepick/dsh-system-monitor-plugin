@@ -17,8 +17,6 @@ import {
   CLK_TCK_MIN,
   CLK_TCK_PROBE_HISTORY_MAX,
   CLK_TCK_PROBE_MIN_UPTIME_SECONDS,
-  CLK_TCK_PROBE_MISMATCH_RATIO_MAX,
-  CLK_TCK_PROBE_MISMATCH_RATIO_MIN,
   CLK_TCK_PROBE_TIMEOUT_MS,
   CLK_TCK_PROBE_TOLERANCE,
   ENV_CACHE_DIR,
@@ -129,7 +127,7 @@ function probeGetconf(): number | null {
  * 故任取一个 `cpuN` 行除以墙钟开机时长即得 USER_HZ。
  * 注意 `/proc/stat` 首行 `cpu` 是全部 `cpuN` 行的**合计**,直接除以 uptime 会得到 `USER_HZ × 核数`
  * (多核机器上数值偏大数倍,会让 CPU 占用率同比例偏小),故合计行只作为单核行缺失时的兜底,
- * 且必须按 `cpuN` 行数摊平。该推算与实际读取的字段同源,故两法不一致时采信它。
+ * 且必须按 `cpuN` 行数摊平。推算值仅用于诊断:休眠与热插拔会让它偏低,不能作为节拍来源。
  */
 export function probeDerived(root: string): number | null {
   try {
@@ -180,22 +178,12 @@ export function resolveClkTck(root = '/proc'): number {
   const derived = probeDerived(root)
   const mismatch = getconf !== null && derived !== null && Math.abs(getconf - derived) / derived > CLK_TCK_PROBE_TOLERANCE
   /*
-   * 两法不一致时仍按原口径采信推算值(它与实际读取的时间字段同源),
-   * 但先做量级自洽校验:系统休眠让 /proc/uptime 含休眠时长而 cpuN 行累计节拍不含,
-   * CPU 热插拔也会让后者偏短,两者都能把推算值压低数倍;
-   * 此时推算不可信,退回标准接口值,不把错值写进缓存长期沿用
+   * 只采信标准接口值:系统休眠让 /proc/uptime 含休眠时长而 cpuN 行累计节拍不含,
+   * CPU 热插拔也会让后者偏短,推算值可能被压低而看似可信;标准接口不可用或不可信时
+   * 退回常量且不写缓存,避免把受休眠污染的推算值长期缓存
    */
-  const comparable = getconf !== null && getconf > 0 && derived !== null
-  const ratio = comparable ? (derived as number) / (getconf as number) : 0
-  const derivedTrusted = comparable
-    && ratio >= CLK_TCK_PROBE_MISMATCH_RATIO_MIN
-    && ratio <= CLK_TCK_PROBE_MISMATCH_RATIO_MAX
-  let value: number | null = null
-  if (mismatch && derived !== null) value = derivedTrusted ? Math.round(derived) : getconf
-  else if (getconf !== null) value = getconf
-  else if (derived !== null) value = Math.round(derived)
-
-  if (!isPlausibleClkTck(value)) return LINUX_CLK_TCK
+  if (!isPlausibleClkTck(getconf)) return LINUX_CLK_TCK
+  const value = getconf
   writeCache({
     version: CLK_TCK_CACHE_VERSION,
     clkTck: value,

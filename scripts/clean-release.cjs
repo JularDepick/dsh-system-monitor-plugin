@@ -1,7 +1,7 @@
 /*
- * 打包后置清理:删除 release/ 里的历史同包 tarball,保证只留本次产物
+ * 打包后置清理:删除 release/ 里的历史版本 tarball,只保留本次版本产物与 latest 别名
  *
- * 与 pack-to-release.cjs 一起由 postpack 钩子按序调用(先清理再归位),
+ * 与 pack-to-release.cjs 一起由 postpack 钩子按序调用(先清理再归位并刷新 latest),
  * 刻意不挂在 prepack:早于构建删除会把上一份可用产物一并丢掉,
  * 构建或打包失败时就没有可回退的包;也只删本包的 tgz,
  * release/ 里其它文件(校验和、说明等)不受影响。
@@ -34,7 +34,7 @@ let removed = 0
 for (const entry of fs.readdirSync(releaseDir)) {
   if (entry === expected) continue
   if (!entry.startsWith(prefix) || !entry.endsWith('.tgz')) continue
-  // 前缀后必须是版本号段,避免误删同前缀的其它产物(如手工放置的同名说明包)
+  // 前缀后必须是版本号段,避免误删同前缀的其它产物(如 latest 别名或手工放置的说明包)
   if (!/^\d/.test(entry.slice(prefix.length))) continue
   fs.rmSync(path.join(releaseDir, entry), { force: true })
   removed += 1

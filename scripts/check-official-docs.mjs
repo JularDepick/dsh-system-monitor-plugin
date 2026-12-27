@@ -9,7 +9,7 @@
  * 用法:
  *   node scripts/check-official-docs.mjs                 # 校验全部已收录版本(含内容比对)
  *   node scripts/check-official-docs.mjs --paths-only    # 只比对文件清单,不拉取内容
- *   node scripts/check-official-docs.mjs --version 0.2.0-rc.2 --tag v0.2.0-rc.2
+ *   node scripts/check-official-docs.mjs --version 0.4.0-rc.1 --tag v0.4.0-rc.1
  *
  * 退出码:0 一致;1 存在差异;2 网络或参数问题(无法判定)。
  *
@@ -162,7 +162,7 @@ const USAGE = [
   '用法:',
   '  node scripts/check-official-docs.mjs                 # 校验全部已收录版本(含内容比对)',
   '  node scripts/check-official-docs.mjs --paths-only    # 只比对文件清单,不拉取内容',
-  '  node scripts/check-official-docs.mjs --version 0.2.0-rc.2 --tag v0.2.0-rc.2',
+  '  node scripts/check-official-docs.mjs --version 0.4.0-rc.1 --tag v0.4.0-rc.1',
   '',
   '退出码: 0 一致;1 存在差异;2 网络或参数问题(无法判定)',
   '镜像: DSH_DOCS_API_BASE 与 DSH_DOCS_RAW_BASE 可覆盖默认源',
